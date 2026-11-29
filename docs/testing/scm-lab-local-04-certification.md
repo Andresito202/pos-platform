@@ -72,6 +72,19 @@ $env:CAMACHO_SCM_LAB_HANDOFF_TTL_SECONDS = '3600'
 - `-Action Install`, NSIS `customInstall`, and `assertWindowsScmCommercialCertification`
   remain fail-closed until independent physical commercial evidence exists
 
+## Operator closure (missing-script guard)
+
+`windows-scm-isolated-runtime.ps1` dotsources `windows-scm-junction-acl.ps1` during
+Prepare/Verify. The permanent closure test fails if any LOCAL-04 operator script
+referenced under `tools/operators` is absent:
+
+```bash
+node --test tools/operators/windows-scm-operator-closure.test.mjs
+```
+
+On Windows CI the same suite ParseFile-loads every `.ps1` in the closure without
+running Prepare/Verify or mutating ACLs.
+
 ## Linux CI subset
 
 ```bash

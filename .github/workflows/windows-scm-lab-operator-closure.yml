@@ -1,0 +1,57 @@
+name: Windows SCM lab operator closure
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/windows-scm-lab-operator-closure.yml'
+      - 'tools/operators/windows-scm-*.ps1'
+      - 'tools/operators/windows-scm-*.mjs'
+      - 'tools/operators/windows-scm-*.mts'
+      - 'tools/operators/windows-channel-receiver.mts'
+      - 'tools/operators/windows-login-deployment-preflight.ps1'
+      - 'tools/operators/scm-lab-*.mjs'
+      - 'tools/operators/windows-scm-operator-closure.mjs'
+      - 'tools/operators/windows-scm-operator-closure.test.mjs'
+      - 'package.json'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/windows-scm-lab-operator-closure.yml'
+      - 'tools/operators/windows-scm-*.ps1'
+      - 'tools/operators/windows-scm-*.mjs'
+      - 'tools/operators/windows-scm-*.mts'
+      - 'tools/operators/windows-channel-receiver.mts'
+      - 'tools/operators/windows-login-deployment-preflight.ps1'
+      - 'tools/operators/scm-lab-*.mjs'
+      - 'tools/operators/windows-scm-operator-closure.mjs'
+      - 'tools/operators/windows-scm-operator-closure.test.mjs'
+      - 'package.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scm-lab-operator-closure-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  operator-closure:
+    name: Load SCM lab operators and assert transitive scripts exist
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - name: Checkout exact HEAD
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22.19.0
+
+      - name: Assert operator closure and ParseFile-load Windows scripts
+        run: node --test tools/operators/windows-scm-operator-closure.test.mjs
