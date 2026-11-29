@@ -4,8 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {inventory,verifyTree,verify,digest,writeNew,event,installationSteps,sterileEnvironment,
- dependencyGraph,inside,stage,runnerCandidates,assertAclPathLengths,verifyStaged} from './windows-scm-isolated-runtime.mjs';
+import {inventory,verifyTree,verify,digest,digestBytes,writeNew,event,installationSteps,sterileEnvironment,
+ dependencyGraph,inside,stage,runnerCandidates,assertAclPathLengths,verifyStaged,
+ ISOLATED_RUNTIME_CONTROL_FILES,readGitArchiveFile,extractTarMember,gitCleanHashObject,gitRevParseBlob,
+ assertAndMaterializeIsolatedRuntimeControls} from './windows-scm-isolated-runtime.mjs';
 function fixture(body){
  const parent=fs.realpathSync.native(os.tmpdir());
  const root=fs.realpathSync.native(fs.mkdtempSync(path.join(parent,'camacho-runtime-unit-')));
@@ -187,7 +189,10 @@ test('failed isolated install retains archive/logs, refuses reuse and never publ
  git('init','-b','feat/p0-windows-login-install-readiness');
  put(repo,'package.json',JSON.stringify({name:'unit-fixture',packageManager:'pnpm@9.15.0'}));
  put(repo,'pnpm-lock.yaml',"lockfileVersion: '9.0'\n");
- git('-c','core.autocrlf=false','add','package.json','pnpm-lock.yaml');
+ for(const relative of ISOLATED_RUNTIME_CONTROL_FILES){
+  put(repo,relative,fs.readFileSync(path.resolve(relative)));
+ }
+ git('-c','core.autocrlf=false','add','package.json','pnpm-lock.yaml',...ISOLATED_RUNTIME_CONTROL_FILES);
  git('-c','user.name=Runtime Fixture','-c','user.email=runtime-fixture@example.invalid','commit','-m','fixture');
  const fakePnpm=put(root,'fake-pnpm.cjs',"if(process.argv.includes('--version'))console.log('9.15.0');else{console.error('injected install failure');process.exit(17)}");
  const addon=put(root,'compiled-fixture.node');
@@ -442,4 +447,81 @@ test('pre-publication tree verification rejects added junctions without publishi
  fs.symlinkSync(path.join(payload,'physical'),path.join(payload,'late-link'),'junction');
  assert.throws(()=>verifyStaged(root),/MANIFEST_MISMATCH/);
  assert.equal(fs.existsSync(path.join(root,'READY.json')),false);
+}));
+
+test('real git archive export includes every isolated-runtime control file',()=>fixture(root=>{
+ const repo=path.resolve('.');
+ const commit=spawnSync('git',['-C',repo,'rev-parse','HEAD'],{encoding:'utf8'}).stdout.trim();
+ assert.match(commit,/^[0-9a-f]{40}$/);
+ const packed=spawnSync('git',['-C',repo,'-c','core.autocrlf=false','-c','core.eol=lf','archive','--format=tar',commit],
+  {encoding:'buffer',maxBuffer:128*1024*1024,windowsHide:true});
+ assert.equal(packed.status,0,packed.stderr?.toString?.()||'archive failed');
+ for(const relative of ISOLATED_RUNTIME_CONTROL_FILES){
+  const posix=relative.split(path.sep).join('/');
+  const archived=extractTarMember(packed.stdout,posix);
+  assert.equal(archived.length>0,true,posix);
+  assert.equal(digestBytes(readGitArchiveFile(repo,commit,posix)),digestBytes(archived));
+  const shown=spawnSync('git',['-C',repo,'show',`${commit}:${posix}`],{encoding:'buffer',windowsHide:true});
+  assert.equal(shown.status,0);
+  assert.equal(digestBytes(shown.stdout),digestBytes(archived),posix);
+  // Clean-filter hash of a CRLF checkout must still equal the committed blob.
+  const crlfPath=path.join(root,path.posix.basename(posix));
+  fs.writeFileSync(crlfPath,Buffer.from(archived.toString('utf8').replace(/\n/g,'\r\n'),'utf8'));
+  assert.equal(gitCleanHashObject(repo,posix,crlfPath),gitRevParseBlob(repo,commit,posix),posix);
+ }
+}));
+
+test('control materialization uses archive bytes and tolerates CRLF operator working trees',()=>fixture(root=>{
+ const repo=path.resolve('.');
+ const commit=spawnSync('git',['-C',repo,'rev-parse','HEAD'],{encoding:'utf8'}).stdout.trim();
+ const attempt=path.join(root,'attempt');
+ const payload=path.join(attempt,'payload');
+ const operatorDir=path.join(root,'operator-crlf');
+ fs.mkdirSync(path.join(payload,'tools','operators'),{recursive:true});
+ fs.mkdirSync(operatorDir,{recursive:true});
+ for(const relative of ISOLATED_RUNTIME_CONTROL_FILES){
+  const posix=relative.split(path.sep).join('/');
+  const archived=readGitArchiveFile(repo,commit,posix);
+  const base=path.posix.basename(posix);
+  fs.writeFileSync(path.join(payload,...posix.split('/')),archived);
+  // Simulate a Windows checkout that stored CRLF while HEAD blob stays LF.
+  const crlf=Buffer.from(archived.toString('utf8').replace(/\n/g,'\r\n'),'utf8');
+  fs.writeFileSync(path.join(operatorDir,base),crlf);
+  assert.notEqual(digestBytes(crlf),digestBytes(archived));
+  assert.equal(gitCleanHashObject(repo,posix,path.join(operatorDir,base)),gitRevParseBlob(repo,commit,posix));
+ }
+ const result=assertAndMaterializeIsolatedRuntimeControls(repo,attempt,operatorDir);
+ assert.equal(result.controls.length,ISOLATED_RUNTIME_CONTROL_FILES.length);
+ for(const entry of result.controls){
+  const controlFile=path.join(attempt,'control',entry.basename);
+  assert.equal(digest(controlFile),entry.sha256);
+  assert.equal(digest(controlFile),digestBytes(readGitArchiveFile(repo,commit,entry.path)));
+ }
+}));
+
+test('control materialization fails closed when a required archive member is absent from payload',()=>fixture(root=>{
+ const repo=path.resolve('.');
+ const commit=spawnSync('git',['-C',repo,'rev-parse','HEAD'],{encoding:'utf8'}).stdout.trim();
+ const attempt=path.join(root,'attempt');
+ const payload=path.join(attempt,'payload');
+ const operatorDir=path.join(root,'operator');
+ fs.mkdirSync(path.join(payload,'tools','operators'),{recursive:true});
+ fs.mkdirSync(operatorDir,{recursive:true});
+ for(const relative of ISOLATED_RUNTIME_CONTROL_FILES){
+  const posix=relative.split(path.sep).join('/');
+  const archived=readGitArchiveFile(repo,commit,posix);
+  const base=path.posix.basename(posix);
+  // Omit junction helper from payload to reproduce NOT_IN_SNAPSHOT.
+  if(base==='windows-scm-junction-acl.ps1'){
+   fs.writeFileSync(path.join(operatorDir,base),archived);
+   continue;
+  }
+  fs.writeFileSync(path.join(payload,...posix.split('/')),archived);
+  fs.writeFileSync(path.join(operatorDir,base),archived);
+ }
+ assert.throws(
+  ()=>assertAndMaterializeIsolatedRuntimeControls(repo,attempt,operatorDir),
+  /RUNTIME_CONTROL_NOT_IN_SNAPSHOT:tools\/operators\/windows-scm-junction-acl\.ps1/,
+ );
+ assert.equal(fs.existsSync(path.join(attempt,'control','windows-scm-isolated-runtime.mjs')),false);
 }));

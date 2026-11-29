@@ -213,14 +213,13 @@ try{
    try{
     & $Node $tool stage $Repository $attemptPath $PnpmCli $NativeAddon $NativeAddonSha256
     RuntimeMust ($LASTEXITCODE -eq 0) 'RUNTIME_STAGE_FAILED_SEE_RETAINED_LOGS'
-    $control=Join-Path $attemptPath 'control';[void][IO.Directory]::CreateDirectory($control)
-    RuntimeMust ((Get-FileHash $tool -Algorithm SHA256).Hash -eq (Get-FileHash (Join-Path $attemptPath 'payload\tools\operators\windows-scm-isolated-runtime.mjs') -Algorithm SHA256).Hash) 'RUNTIME_CONTROL_NOT_IN_SNAPSHOT'
-    RuntimeMust ((Get-FileHash $PSCommandPath -Algorithm SHA256).Hash -eq (Get-FileHash (Join-Path $attemptPath 'payload\tools\operators\windows-scm-isolated-runtime.ps1') -Algorithm SHA256).Hash) 'RUNTIME_PS_CONTROL_NOT_IN_SNAPSHOT'
-    Copy-Item -LiteralPath $tool -Destination $control
-    Copy-Item -LiteralPath $PSCommandPath -Destination $control
-    $junctionHelper=Join-Path $PSScriptRoot 'windows-scm-junction-acl.ps1'
-    RuntimeMust ((Get-FileHash $junctionHelper -Algorithm SHA256).Hash -eq (Get-FileHash (Join-Path $attemptPath 'payload\tools\operators\windows-scm-junction-acl.ps1') -Algorithm SHA256).Hash) 'JUNCTION_HELPER_NOT_IN_SNAPSHOT'
-    Copy-Item -LiteralPath $junctionHelper -Destination $control
+    $control=Join-Path $attemptPath 'control'
+    # Materialize controls from git-archive/payload bytes (not working-tree CRLF).
+    & $Node $tool assert-controls $Repository $attemptPath $PSScriptRoot
+    RuntimeMust ($LASTEXITCODE -eq 0) 'RUNTIME_CONTROL_NOT_IN_SNAPSHOT'
+    foreach($name in @('windows-scm-isolated-runtime.mjs','windows-scm-isolated-runtime.ps1','windows-scm-junction-acl.ps1','scm-lab-path-policy.mjs')){
+      RuntimeMust (Test-Path -LiteralPath (Join-Path $control $name) -PathType Leaf) ('RUNTIME_CONTROL_NOT_IN_SNAPSHOT:'+$name)
+    }
     & $Node $tool runners $attemptPath
     RuntimeMust ($LASTEXITCODE -eq 0) 'RUNTIME_RUNNER_CANDIDATES_FAILED'
     $work=Join-Path $attemptPath 'work\service'
@@ -230,13 +229,13 @@ try{
     # Protect junction objects BEFORE sealing parents, without following targets.
     JunctionSeal (Join-Path $attemptPath 'payload') $junctions (Join-Path $attemptPath 'junction-before.json')
     $paths=@(RuntimePayloadPaths $attemptPath)
-    $paths+=@($control,(Join-Path $control 'windows-scm-isolated-runtime.mjs'),(Join-Path $control 'windows-scm-isolated-runtime.ps1'),(Join-Path $control 'service-probe-runner.ps1'),(Join-Path $control 'service-physical-runner.ps1'),(Join-Path $attemptPath 'manifest.json'),(Join-Path $attemptPath 'dependencies.json'),(Join-Path $attemptPath 'work'),(Join-Path $attemptPath 'work\operator'),$work,$attemptPath)
+    $paths+=@($control,(Join-Path $control 'windows-scm-isolated-runtime.mjs'),(Join-Path $control 'windows-scm-isolated-runtime.ps1'),(Join-Path $control 'scm-lab-path-policy.mjs'),(Join-Path $control 'service-probe-runner.ps1'),(Join-Path $control 'service-physical-runner.ps1'),(Join-Path $attemptPath 'manifest.json'),(Join-Path $attemptPath 'dependencies.json'),(Join-Path $attemptPath 'work'),(Join-Path $attemptPath 'work\operator'),$work,$attemptPath)
     $paths+=@((Join-Path $control 'windows-scm-junction-acl.ps1'),(Join-Path $attemptPath 'junction-before.json'))
     RuntimeSeal $paths (Join-Path $attemptPath 'acl-before.json') $work
     & $Node (Join-Path $control 'windows-scm-isolated-runtime.mjs') check-tree $attemptPath
     RuntimeMust ($LASTEXITCODE -eq 0) 'RUNTIME_CHANGED_BEFORE_READY'
     JunctionVerify (Join-Path $attemptPath 'payload') $junctions
-    $ready=[ordered]@{schema=2;junctionPolicy='nofollow-v1';junctionPlanSha256=(Get-FileHash (Join-Path $attemptPath 'junction-before.json') -Algorithm SHA256).Hash.ToLowerInvariant();junctionHelperSha256=(Get-FileHash (Join-Path $control 'windows-scm-junction-acl.ps1') -Algorithm SHA256).Hash.ToLowerInvariant();operatorSid=$runtimeOperatorSid;manifestSha256=(Get-FileHash (Join-Path $attemptPath 'manifest.json') -Algorithm SHA256).Hash.ToLowerInvariant();controlNodeSha256=(Get-FileHash (Join-Path $control 'windows-scm-isolated-runtime.mjs') -Algorithm SHA256).Hash.ToLowerInvariant();controlPsSha256=(Get-FileHash (Join-Path $control 'windows-scm-isolated-runtime.ps1') -Algorithm SHA256).Hash.ToLowerInvariant();probeRunnerSha256=(Get-FileHash (Join-Path $control 'service-probe-runner.ps1') -Algorithm SHA256).Hash.ToLowerInvariant();physicalRunnerSha256=(Get-FileHash (Join-Path $control 'service-physical-runner.ps1') -Algorithm SHA256).Hash.ToLowerInvariant();dependenciesSha256=(Get-FileHash (Join-Path $attemptPath 'dependencies.json') -Algorithm SHA256).Hash.ToLowerInvariant();effective_scm_access='NOT_PROVEN'}
+    $ready=[ordered]@{schema=2;junctionPolicy='nofollow-v1';junctionPlanSha256=(Get-FileHash (Join-Path $attemptPath 'junction-before.json') -Algorithm SHA256).Hash.ToLowerInvariant();junctionHelperSha256=(Get-FileHash (Join-Path $control 'windows-scm-junction-acl.ps1') -Algorithm SHA256).Hash.ToLowerInvariant();operatorSid=$runtimeOperatorSid;manifestSha256=(Get-FileHash (Join-Path $attemptPath 'manifest.json') -Algorithm SHA256).Hash.ToLowerInvariant();controlNodeSha256=(Get-FileHash (Join-Path $control 'windows-scm-isolated-runtime.mjs') -Algorithm SHA256).Hash.ToLowerInvariant();controlPsSha256=(Get-FileHash (Join-Path $control 'windows-scm-isolated-runtime.ps1') -Algorithm SHA256).Hash.ToLowerInvariant();controlPathPolicySha256=(Get-FileHash (Join-Path $control 'scm-lab-path-policy.mjs') -Algorithm SHA256).Hash.ToLowerInvariant();probeRunnerSha256=(Get-FileHash (Join-Path $control 'service-probe-runner.ps1') -Algorithm SHA256).Hash.ToLowerInvariant();physicalRunnerSha256=(Get-FileHash (Join-Path $control 'service-physical-runner.ps1') -Algorithm SHA256).Hash.ToLowerInvariant();dependenciesSha256=(Get-FileHash (Join-Path $attemptPath 'dependencies.json') -Algorithm SHA256).Hash.ToLowerInvariant();effective_scm_access='NOT_PROVEN'}
     $readyPath=Join-Path $attemptPath 'READY.json'
     [IO.File]::WriteAllText($readyPath,(ConvertTo-Json $ready),[Text.UTF8Encoding]::new($false))
     Set-Acl -LiteralPath $readyPath -AclObject (RuntimeAcl $false)
@@ -290,7 +289,8 @@ try{
  RuntimeCheckAcl $readyPath
  RuntimeMust ((Get-FileHash (Join-Path $attemptPath 'dependencies.json') -Algorithm SHA256).Hash.ToLowerInvariant() -eq $ready.dependenciesSha256) 'RUNTIME_DEPENDENCY_GRAPH_HASH_CHANGED'
  $control=Join-Path $attemptPath 'control'
- foreach($spec in @(@('windows-scm-isolated-runtime.mjs',$ready.controlNodeSha256),@('windows-scm-isolated-runtime.ps1',$ready.controlPsSha256),@('service-probe-runner.ps1',$ready.probeRunnerSha256),@('service-physical-runner.ps1',$ready.physicalRunnerSha256),@('windows-scm-junction-acl.ps1',$ready.junctionHelperSha256))){
+ RuntimeMust ($ready.PSObject.Properties.Name -contains 'controlPathPolicySha256') 'RUNTIME_CONTROL_POLICY_UPGRADE_REQUIRED_NEW_ATTEMPT'
+ foreach($spec in @(@('windows-scm-isolated-runtime.mjs',$ready.controlNodeSha256),@('windows-scm-isolated-runtime.ps1',$ready.controlPsSha256),@('scm-lab-path-policy.mjs',$ready.controlPathPolicySha256),@('service-probe-runner.ps1',$ready.probeRunnerSha256),@('service-physical-runner.ps1',$ready.physicalRunnerSha256),@('windows-scm-junction-acl.ps1',$ready.junctionHelperSha256))){
   $p=Join-Path $control $spec[0];RuntimeCheckAcl $p
   RuntimeMust ((Get-FileHash $p -Algorithm SHA256).Hash.ToLowerInvariant() -eq $spec[1]) 'RUNTIME_CONTROL_HASH_CHANGED'
  }

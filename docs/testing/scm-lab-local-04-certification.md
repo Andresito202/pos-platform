@@ -85,6 +85,18 @@ node --test tools/operators/windows-scm-operator-closure.test.mjs
 On Windows CI the same suite ParseFile-loads every `.ps1` in the closure without
 running Prepare/Verify or mutating ACLs.
 
+## Isolated runtime controls vs `git archive`
+
+Prepare exports HEAD with `git archive` and materializes `attempt/control/*` from
+those archive bytes (not from a possibly CRLF working tree). Required controls:
+
+- `windows-scm-isolated-runtime.mjs` / `.ps1`
+- `windows-scm-junction-acl.ps1`
+- `scm-lab-path-policy.mjs` (imported by the runtime when loaded from `control/`)
+
+Regression: `windows-scm-isolated-runtime.test.mjs` runs a real `git archive` and
+asserts every control is present, matches `git show`, and materializes under CRLF.
+
 ## Linux CI subset
 
 ```bash

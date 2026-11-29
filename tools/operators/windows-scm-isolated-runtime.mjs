@@ -8,12 +8,22 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import { isAuthorizedScmLabBranch } from './scm-lab-path-policy.mjs';
 
 export const serviceSid='S-1-5-80-2399233179-3901739178-3110492099-2767556519-659945569';
+/** Control scripts copied beside READY and loaded from attempt/control. Snapshot is source of truth. */
+export const ISOLATED_RUNTIME_CONTROL_FILES=Object.freeze([
+ 'tools/operators/windows-scm-isolated-runtime.mjs',
+ 'tools/operators/windows-scm-isolated-runtime.ps1',
+ 'tools/operators/windows-scm-junction-acl.ps1',
+ // Imported by windows-scm-isolated-runtime.mjs; must live next to it under control/.
+ 'tools/operators/scm-lab-path-policy.mjs',
+]);
 export function must(ok,code){if(!ok)throw Error(code);}
 export function inside(root,value){
  const rel=path.relative(path.resolve(root),path.resolve(value));
  return rel!==''&&!rel.split(path.sep).includes('..')&&!path.isAbsolute(rel);
 }
 export function digest(file){return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');}
+export function digestBytes(bytes){return crypto.createHash('sha256').update(bytes).digest('hex');}
+export function controlBasename(relativePath){return path.posix.basename(relativePath.split(path.sep).join('/'));}
 export function noLinks(value){
  let cursor=path.resolve(value);
  while(true){
@@ -204,6 +214,86 @@ export function smoke(attempt,runtime='NODE',probe=false){
   'RUNTIME_SMOKE_MUST_SKIP_PHYSICAL_AND_ENROLLMENT');
  return {runtime,probe,status:'DEPENDENCY_LOAD_ONLY',report};
 }
+/** Bytes as produced by `git archive` for one tracked path (export filters applied). */
+export function readGitArchiveFile(repo,commit,relativePath){
+ const posix=relativePath.split(path.sep).join('/');
+ const packed=spawnSync('git',['-C',repo,'-c','core.autocrlf=false','-c','core.eol=lf',
+  'archive','--format=tar',commit,posix],{shell:false,windowsHide:true,maxBuffer:32*1024*1024});
+ must(!packed.error&&packed.status===0&&packed.stdout&&packed.stdout.length>0,
+  'RUNTIME_ARCHIVE_CONTROL_MISSING:'+posix);
+ return extractTarMember(packed.stdout,posix);
+}
+export function extractTarMember(tarBytes,posixPath){
+ const buf=Buffer.isBuffer(tarBytes)?tarBytes:Buffer.from(tarBytes);
+ for(let offset=0;offset+512<=buf.length;){
+  const header=buf.subarray(offset,offset+512);
+  if(header.every((b)=>b===0))break;
+  const name=header.subarray(0,100).toString('utf8').replace(/\0+$/,'');
+  const prefix=header.subarray(345,500).toString('utf8').replace(/\0+$/,'');
+  const full=prefix?`${prefix}/${name}`:name;
+  const sizeText=header.subarray(124,136).toString('utf8').replace(/\0+$/,'').trim();
+  const size=parseInt(sizeText,8)||0;
+  const dataOffset=offset+512;
+  const next=dataOffset+Math.ceil(size/512)*512;
+  if(full===posixPath||full.replace(/^\.\//,'')===posixPath){
+   must(size>0,'RUNTIME_ARCHIVE_CONTROL_EMPTY:'+posixPath);
+   return buf.subarray(dataOffset,dataOffset+size);
+  }
+  offset=next;
+ }
+ throw Error('RUNTIME_ARCHIVE_CONTROL_MISSING:'+posixPath);
+}
+/** Index/blob id after clean filters — compares operator working tree to HEAD without raw CRLF false negatives. */
+export function gitCleanHashObject(repo,relativePath,filePath){
+ const posix=relativePath.split(path.sep).join('/');
+ const result=spawnSync('git',['-C',repo,'hash-object','--path',posix,filePath],
+  {encoding:'utf8',shell:false,windowsHide:true});
+ must(!result.error&&result.status===0&&/^[0-9a-f]{40}$/.test((result.stdout||'').trim()),
+  'RUNTIME_CONTROL_HASHOBJECT_FAILED:'+posix);
+ return result.stdout.trim();
+}
+export function gitRevParseBlob(repo,commit,relativePath){
+ const posix=relativePath.split(path.sep).join('/');
+ const result=spawnSync('git',['-C',repo,'rev-parse',`${commit}:${posix}`],
+  {encoding:'utf8',shell:false,windowsHide:true});
+ must(!result.error&&result.status===0&&/^[0-9a-f]{40}$/.test((result.stdout||'').trim()),
+  'RUNTIME_CONTROL_BLOB_MISSING:'+posix);
+ return result.stdout.trim();
+}
+/**
+ * Ensure every isolated-runtime control is in the git archive export and payload,
+ * that the operator scripts match HEAD after clean filters, then copy snapshot
+ * bytes into attempt/control (never CRLF working-tree bytes).
+ */
+export function assertAndMaterializeIsolatedRuntimeControls(repo,attempt,operatorDir=path.dirname(fileURLToPath(import.meta.url))){
+ const commit=command('git',['-C',repo,'rev-parse','HEAD'],repo);
+ const payload=path.join(attempt,'payload');
+ const control=path.join(attempt,'control');
+ fs.mkdirSync(control,{recursive:true});
+ const pending=[];
+ for(const relative of ISOLATED_RUNTIME_CONTROL_FILES){
+  const posix=relative.split(path.sep).join('/');
+  const base=controlBasename(posix);
+  const payloadFile=path.join(payload,...posix.split('/'));
+  const operatorFile=path.join(operatorDir,base);
+  must(fs.existsSync(payloadFile),'RUNTIME_CONTROL_NOT_IN_SNAPSHOT:'+posix);
+  must(fs.existsSync(operatorFile),'RUNTIME_CONTROL_OPERATOR_MISSING:'+posix);
+  const archived=readGitArchiveFile(repo,commit,posix);
+  const payloadBytes=fs.readFileSync(payloadFile);
+  must(digestBytes(payloadBytes)===digestBytes(archived),'RUNTIME_CONTROL_PAYLOAD_ARCHIVE_MISMATCH:'+posix);
+  must(gitCleanHashObject(repo,posix,operatorFile)===gitRevParseBlob(repo,commit,posix),
+   'RUNTIME_CONTROL_NOT_IN_SNAPSHOT:'+posix);
+  pending.push({posix,base,archived});
+ }
+ const materialized=[];
+ for(const item of pending){
+  const destination=path.join(control,item.base);
+  fs.writeFileSync(destination,item.archived,{flag:'wx'});
+  must(digest(destination)===digestBytes(item.archived),'RUNTIME_CONTROL_COPY_MISMATCH:'+item.posix);
+  materialized.push({path:item.posix,basename:item.base,sha256:digestBytes(item.archived)});
+ }
+ return Object.freeze({commit,controls:materialized});
+}
 export function stage(repo,attempt,pnpm,addon,addonHash){
  must(path.relative(repo,attempt)!==''&&!inside(repo,attempt)&&!inside(attempt,repo),'RUNTIME_ATTEMPT_OVERLAPS_SOURCE');
  noLinks(attempt);
@@ -221,6 +311,9 @@ export function stage(repo,attempt,pnpm,addon,addonHash){
  must(packed.status===0&&!packed.error,'RUNTIME_ARCHIVE_FAILED');
  fs.writeFileSync(archive,packed.stdout,{flag:'wx'});
  command('tar',['-xf',archive,'-C',payload],attempt,path.join(attempt,'extract.log'),env);
+ for(const relative of ISOLATED_RUNTIME_CONTROL_FILES){
+  must(fs.existsSync(path.join(payload,...relative.split('/'))),'RUNTIME_CONTROL_NOT_IN_SNAPSHOT:'+relative);
+ }
  must(digest(path.join(payload,'pnpm-lock.yaml'))===source.lockSha256,'RUNTIME_LOCK_CHANGED');
  const steps=installationSteps(payload,attempt,pnpm);
  must(command(steps[0][0],steps[0][1],payload,path.join(attempt,'pnpm-version.log'),env)==='9.15.0','RUNTIME_PNPM_MISMATCH');
@@ -308,6 +401,16 @@ if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.ur
  const [mode,...args]=process.argv.slice(2);
  try{
   if(mode==='stage')stage(...args);
+  else if(mode==='assert-controls'){
+   const result=assertAndMaterializeIsolatedRuntimeControls(args[0],args[1],args[2]?path.resolve(args[2]):undefined);
+   console.log(JSON.stringify({
+    result:'ISOLATED_RUNTIME_CONTROLS_MATERIALIZED',
+    commit:result.commit,
+    controls:result.controls,
+    commercial_ready:false,
+    commercial_gate:'SCM_COMMERCIAL_CHANNEL_IDENTITY_INTEROP_NOT_PROVEN',
+   }));
+  }
   else if(mode==='runners'){
    const scripts=runnerCandidates(args[0]);
    for(const [kind,body] of Object.entries(scripts))fs.writeFileSync(path.join(args[0],'control','service-'+kind+'-runner.ps1'),body,{flag:'wx'});
