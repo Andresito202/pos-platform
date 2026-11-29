@@ -10,6 +10,7 @@
 > **Estado vigente:** PR #115 integrada en `main` (`baa5fd85`); puesta en marcha del producto existente, 2026-11-22.
 > Integración selectiva por olas (docs/governance/selective-integration-waves-2026-11-18.md).
 > No merge masivo. Ola 5 SCM comercial congelada. FACTUS al final.
+> Certificación lab SCM (LOCAL-04): `docs/testing/scm-lab-local-04-certification.md` — no habilita Install comercial.
 Camacho POS Colombia es una plataforma POS modular, multi-tenant y local-first para operación comercial real en Colombia.
 
 `Camacho POS Colombia` es la identidad comercial. `POS Platform`, `pos-platform` y `@pos-platform/*` son identificadores técnicos internos.

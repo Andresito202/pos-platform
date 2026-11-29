@@ -16,7 +16,7 @@ function Assert-Path([string]$Path) {
   }
   $segments = $Path -split '\\'
   if (@($segments | Where-Object {
-      $_ -match '^(?i:lab-data|\.lab-state|preprod|camachoposcmlab|design-review-runtime)$'
+      $_ -match '^(?i:lab-data|\.lab-state|preprod|camachoposscmlab|camachoposcmlab|design-review-runtime)$'
     }).Count -gt 0) { Reject 'SCM_STORE_NONCOMMERCIAL_PATH' }
   $cursor = $Path
   while ($cursor) {

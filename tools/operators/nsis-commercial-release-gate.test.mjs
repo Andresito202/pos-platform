@@ -60,6 +60,21 @@ test("installer rejects before SCM or data mutations and has no sample defaults"
   assert.match(ps, /SCM_COMMERCIAL_CHANNEL_IDENTITY_INTEROP_NOT_PROVEN/);
 });
 
+test("lab certification tooling cannot soften commercial Install or NSIS", () => {
+  const certify = readFileSync(join(root, "tools/operators/windows-scm-lab-certify.ps1"), "utf8");
+  const remint = readFileSync(join(root, "tools/operators/scm-lab-remint-provisions.mjs"), "utf8");
+  const labPreflight = readFileSync(join(root, "tools/operators/scm-lab-provision-preflight.mjs"), "utf8");
+  assert.doesNotMatch(certify, /-Action\s+Install|Assert-CommercialProvisionReady|installer\.nsh/);
+  assert.doesNotMatch(certify, /commercial_ready\s*=\s*true|commercial_ready:\s*true/);
+  assert.match(certify, /SCM_COMMERCIAL_CHANNEL_IDENTITY_INTEROP_NOT_PROVEN/);
+  assert.match(certify, /commercial_ready.*false|Say 'commercial_ready' 'false'/);
+  assert.match(remint, /commercial_ready:\s*false/);
+  assert.match(labPreflight, /commercial_ready:\s*false/);
+  assert.match(labPreflight, /lab_only:\s*true/);
+  assert.match(nsh, /Abort "SCM_COMMERCIAL_CHANNEL_IDENTITY_INTEROP_NOT_PROVEN"/);
+  assert.doesNotMatch(nsh, /windows-scm-lab-certify|scm-lab-remint|CamachoPosScmLab/);
+});
+
 test("PowerShell helper parses without executing installation", { skip: process.platform !== "win32" }, () => {
   const literalPath = installer.replaceAll("'", "''");
   const cmd = `$tokens=$null; $errors=$null; $source=[IO.File]::ReadAllText('${literalPath}'); [void][System.Management.Automation.Language.Parser]::ParseInput($source,[ref]$tokens,[ref]$errors); if($errors.Count -ne 0){$errors | Out-String | Write-Error; exit 1}`;

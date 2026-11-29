@@ -1,0 +1,81 @@
+# SCM Lab Certification — LOCAL-04
+
+Laboratory-only path to remint live SERVICE/DESKTOP provisions and run the physical
+Windows SCM transport test. **Does not** enable commercial SCM Install, NSIS, or
+`commercial_ready`.
+
+Commercial gate remains:
+
+`SCM_COMMERCIAL_CHANNEL_IDENTITY_INTEROP_NOT_PROVEN`
+
+## Prerequisites (disposable Windows VM)
+
+- Elevated administrator session on a Hyper-V / VMware / VirtualBox guest
+- Clean checkout of an authorized branch (`main`, `feat/p0-windows-login-install-readiness`,
+  or `cursor/scm-lab-certification-*-0dad`)
+- Lab root `C:\CamachoPosScmLab\<32hex>` with existing WinSW Manual/Stopped service
+  bound to that lab ImagePath, DPAPI enrollments, and `scm-lab-identity.json`
+- Isolated runtime prepared via `windows-scm-isolated-runtime.ps1` (Verify PASS)
+- Compiled `packages/local-channel/native/build/Release/camacho_windows_pipe.node`
+  copied into the lab `service\` folder (hash-pinned by mint/remint)
+
+## Consolidated command
+
+From the repository root on the VM:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass `
+  -File .\tools\operators\windows-scm-lab-certify.ps1 `
+  -LabRoot 'C:\CamachoPosScmLab\<32hex>' `
+  -IsolatedRuntime 'C:\CamachoPosScmLab\<32hex>\runtimes\<guid-32hex>' `
+  -Phase All `
+  -Apply
+```
+
+### Phases
+
+| Phase | Purpose |
+|---|---|
+| `Status` | Lab gate readiness + asserts commercial preflight **rejects** lab paths |
+| `Remint` | Rewrite expired `desktop-provision.json` / `service-provision.json` only; keeps DPAPI |
+| `Enroll` | Full lab provision (ACL + DESKTOP/SERVICE enroll + mint) via `windows-scm-lab-provision.ps1` |
+| `Physical` | Dependency ACL repair + Node/Electron `windows-scm-physical.test.ts` one-shot |
+| `All` | Remint (if enrollments exist) + physical |
+
+Fresh enrollments when private DPAPI files are missing:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass `
+  -File .\tools\operators\windows-scm-lab-certify.ps1 `
+  -LabRoot 'C:\CamachoPosScmLab\<32hex>' `
+  -IsolatedRuntime 'C:\CamachoPosScmLab\<32hex>\runtimes\<guid-32hex>' `
+  -Phase Enroll `
+  -Apply
+```
+
+Optional TTL (seconds, 300–28800, default 1800):
+
+```powershell
+$env:CAMACHO_SCM_LAB_HANDOFF_TTL_SECONDS = '3600'
+```
+
+## Evidence
+
+- `$LabRoot\results\scm-lab-certify-report.json` — digests, window, `commercial_ready:false`
+- `$LabRoot\results\service-physical.json` — SERVICE vitest JSON
+- Console always prints `SCM_COMMERCIAL_CHANNEL_IDENTITY_INTEROP_NOT_PROVEN=ACTIVE`
+
+## Isolation rules
+
+- Lab preflight (`scm-lab-provision-preflight.mjs`) accepts **only** `CamachoPosScmLab` paths
+- Commercial preflight (`scm-provision-preflight.mjs`) **rejects** those same paths
+- `-Action Install`, NSIS `customInstall`, and `assertWindowsScmCommercialCertification`
+  remain fail-closed until independent physical commercial evidence exists
+
+## Linux CI subset
+
+```bash
+pnpm run test:scm-lab-operators
+# also included in:
+pnpm run ci:supply-chain-tests
+```

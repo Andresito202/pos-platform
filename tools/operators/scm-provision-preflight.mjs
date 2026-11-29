@@ -42,7 +42,8 @@ function managedPath(value) {
     win32.isAbsolute(value) && win32.normalize(value) === value &&
     !value.slice(2).includes(":"), "SCM_MANAGED_PATH_REJECTED");
   const pathSegments = value.toLowerCase().split("\\");
-  requireCondition(!pathSegments.some(s => [".lab-state", "lab-data", "camachoposcmlab", "design-review-runtime", "preprod"].includes(s)),
+  // camachoposscmlab = lowercase(CamachoPosScmLab); keep legacy typo spelling too.
+  requireCondition(!pathSegments.some(s => [".lab-state", "lab-data", "camachoposscmlab", "camachoposcmlab", "design-review-runtime", "preprod"].includes(s)),
     "SCM_NONCOMMERCIAL_PATH_REJECTED");
 }
 const profileKeys = [

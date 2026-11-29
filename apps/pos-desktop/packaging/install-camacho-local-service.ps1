@@ -237,7 +237,7 @@ function Assert-CommercialProvisionReady {
   $canonical = [System.IO.Path]::GetFullPath($DataDirectory)
   $segments = $canonical -split '[\\/]'
   if (@($segments | Where-Object {
-    $_ -match '^(?i:lab-data|\.lab-state|camachoposcmlab|design-review-runtime|preprod)$'
+    $_ -match '^(?i:lab-data|\.lab-state|camachoposscmlab|camachoposcmlab|design-review-runtime|preprod)$'
   }).Count -ne 0) { throw 'COMMERCIAL_LAB_DIRECTORY_REJECTED' }
   foreach ($id in @($InstallationId, $DeviceId, $TenantId, $CompanyId, $BranchId)) {
     if ([string]::IsNullOrWhiteSpace($id) -or

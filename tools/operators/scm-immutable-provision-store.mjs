@@ -26,7 +26,7 @@ function safeRoot(root) {
       !win32.isAbsolute(root) || win32.normalize(root) !== root ||
       root.slice(2).includes(":") ||
       root.split("\\").some(part => [".lab-state", "lab-data", "preprod",
-        "camachoposcmlab", "design-review-runtime"].includes(part.toLowerCase()))) {
+        "camachoposscmlab", "camachoposcmlab", "design-review-runtime"].includes(part.toLowerCase()))) {
     refuse("SCM_STORE_PATH_REJECTED");
   }
 }
