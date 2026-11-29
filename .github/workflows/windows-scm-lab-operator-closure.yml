@@ -55,3 +55,42 @@ jobs:
 
       - name: Assert operator closure and ParseFile-load Windows scripts
         run: node --test tools/operators/windows-scm-operator-closure.test.mjs
+
+      - name: Real git archive extract + control materialization on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = (Resolve-Path .).Path
+          $attempt = Join-Path $env:RUNNER_TEMP ('scm-archive-probe-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $attempt | Out-Null
+          Write-Host "REPO=$repo"
+          Write-Host "ATTEMPT=$attempt"
+          Write-Host "HEAD=$((git rev-parse HEAD).Trim())"
+          foreach ($path in @(
+            'tools/operators/scm-lab-path-policy.mjs',
+            'tools/operators/windows-scm-isolated-runtime.mjs',
+            'tools/operators/windows-scm-isolated-runtime.ps1',
+            'tools/operators/windows-scm-junction-acl.ps1'
+          )) {
+            git ls-tree HEAD -- $path
+            if ($LASTEXITCODE -ne 0) { throw "LS_TREE_FAILED:$path" }
+            git check-attr -a -- $path
+          }
+          & node tools/operators/windows-scm-isolated-runtime.mjs probe-archive $repo $attempt
+          if ($LASTEXITCODE -ne 0) { throw 'ARCHIVE_PROBE_FAILED' }
+          $payload = Join-Path $attempt 'payload\tools\operators'
+          $control = Join-Path $attempt 'control'
+          foreach ($name in @(
+            'scm-lab-path-policy.mjs',
+            'windows-scm-isolated-runtime.mjs',
+            'windows-scm-isolated-runtime.ps1',
+            'windows-scm-junction-acl.ps1'
+          )) {
+            if (-not (Test-Path -LiteralPath (Join-Path $payload $name) -PathType Leaf)) {
+              throw "PAYLOAD_CONTROL_MISSING:$name"
+            }
+            if (-not (Test-Path -LiteralPath (Join-Path $control $name) -PathType Leaf)) {
+              throw "CONTROL_DIR_MISSING:$name"
+            }
+          }
+          Write-Host 'WINDOWS_ARCHIVE_CONTROL_EVIDENCE=PASS'

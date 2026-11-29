@@ -7,7 +7,8 @@ import {spawnSync} from 'node:child_process';
 import {inventory,verifyTree,verify,digest,digestBytes,writeNew,event,installationSteps,sterileEnvironment,
  dependencyGraph,inside,stage,runnerCandidates,assertAclPathLengths,verifyStaged,
  ISOLATED_RUNTIME_CONTROL_FILES,readGitArchiveFile,extractTarMember,gitCleanHashObject,gitRevParseBlob,
- assertAndMaterializeIsolatedRuntimeControls} from './windows-scm-isolated-runtime.mjs';
+ assertAndMaterializeIsolatedRuntimeControls,rematerializePayloadControlsFromGitArchive,
+ probeIsolatedRuntimeGitArchive} from './windows-scm-isolated-runtime.mjs';
 function fixture(body){
  const parent=fs.realpathSync.native(os.tmpdir());
  const root=fs.realpathSync.native(fs.mkdtempSync(path.join(parent,'camacho-runtime-unit-')));
@@ -499,7 +500,7 @@ test('control materialization uses archive bytes and tolerates CRLF operator wor
  }
 }));
 
-test('control materialization fails closed when a required archive member is absent from payload',()=>fixture(root=>{
+test('per-path git archive rematerialization restores controls omitted from bulk payload',()=>fixture(root=>{
  const repo=path.resolve('.');
  const commit=spawnSync('git',['-C',repo,'rev-parse','HEAD'],{encoding:'utf8'}).stdout.trim();
  const attempt=path.join(root,'attempt');
@@ -511,17 +512,30 @@ test('control materialization fails closed when a required archive member is abs
   const posix=relative.split(path.sep).join('/');
   const archived=readGitArchiveFile(repo,commit,posix);
   const base=path.posix.basename(posix);
-  // Omit junction helper from payload to reproduce NOT_IN_SNAPSHOT.
-  if(base==='windows-scm-junction-acl.ps1'){
-   fs.writeFileSync(path.join(operatorDir,base),archived);
-   continue;
-  }
-  fs.writeFileSync(path.join(payload,...posix.split('/')),archived);
   fs.writeFileSync(path.join(operatorDir,base),archived);
+  // Reproduce Windows bulk-tar omission of scm-lab-path-policy.mjs only.
+  if(base==='scm-lab-path-policy.mjs')continue;
+  fs.writeFileSync(path.join(payload,...posix.split('/')),archived);
  }
- assert.throws(
-  ()=>assertAndMaterializeIsolatedRuntimeControls(repo,attempt,operatorDir),
-  /RUNTIME_CONTROL_NOT_IN_SNAPSHOT:tools\/operators\/windows-scm-junction-acl\.ps1/,
- );
- assert.equal(fs.existsSync(path.join(attempt,'control','windows-scm-isolated-runtime.mjs')),false);
+ assert.equal(fs.existsSync(path.join(payload,'tools','operators','scm-lab-path-policy.mjs')),false);
+ const restored=rematerializePayloadControlsFromGitArchive(repo,commit,payload);
+ assert.equal(restored.find((row)=>row.path.endsWith('scm-lab-path-policy.mjs')).restored,true);
+ assert.equal(fs.existsSync(path.join(payload,'tools','operators','scm-lab-path-policy.mjs')),true);
+ const result=assertAndMaterializeIsolatedRuntimeControls(repo,attempt,operatorDir);
+ assert.equal(result.controls.some((row)=>row.basename==='scm-lab-path-policy.mjs'),true);
+}));
+
+test('probeIsolatedRuntimeGitArchive runs real ls-tree/check-attr/archive/extract/materialize',()=>fixture(root=>{
+ const repo=path.resolve('.');
+ const attempt=path.join(root,'attempt');
+ const result=probeIsolatedRuntimeGitArchive(repo,attempt);
+ assert.equal(result.controls.length,ISOLATED_RUNTIME_CONTROL_FILES.length);
+ assert.equal(result.commercial_ready,false);
+ for(const row of result.afterBulk){
+  assert.equal(row.archivedMember,true,row.path);
+ }
+ for(const row of result.tree){
+  assert.match(row.lsTree,/100644\s+blob\s+[0-9a-f]{40}\t/);
+  assert.match(row.attrs,/text:\s*set/);
+ }
 }));

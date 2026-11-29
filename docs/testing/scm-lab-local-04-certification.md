@@ -94,8 +94,24 @@ those archive bytes (not from a possibly CRLF working tree). Required controls:
 - `windows-scm-junction-acl.ps1`
 - `scm-lab-path-policy.mjs` (imported by the runtime when loaded from `control/`)
 
-Regression: `windows-scm-isolated-runtime.test.mjs` runs a real `git archive` and
-asserts every control is present, matches `git show`, and materializes under CRLF.
+### Root cause (Windows Server 2022, HEAD 5cb5b3ea)
+
+`git ls-tree` and `git archive` both contain `tools/operators/scm-lab-path-policy.mjs`
+(no `export-ignore` / `export-subst`; attrs `text eol=lf`). Stage still failed with
+`RUNTIME_CONTROL_NOT_IN_SNAPSHOT:tools/operators/scm-lab-path-policy.mjs` after bulk
+`tar -xf` of the full archive — neighbouring controls under `tools/operators/` were
+present. Fix: after bulk extract, rematerialize every required control from a
+**per-path** `git archive <commit> <path>` member into `payload/` before install/smoke,
+then copy those bytes into `attempt/control/`.
+
+Evidence command (also on Windows CI):
+
+```powershell
+node tools/operators/windows-scm-isolated-runtime.mjs probe-archive $repo $attempt
+```
+
+Regression: `windows-scm-isolated-runtime.test.mjs` covers real archive membership,
+CRLF clean-filter materialization, bulk-omit rematerialization, and probe-archive.
 
 ## Linux CI subset
 

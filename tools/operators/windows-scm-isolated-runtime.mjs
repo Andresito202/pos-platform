@@ -261,6 +261,27 @@ export function gitRevParseBlob(repo,commit,relativePath){
  return result.stdout.trim();
 }
 /**
+ * After bulk `git archive | tar -xf`, force every required control into payload
+ * from a per-path `git archive` member. Windows bsdtar has omitted members from
+ * large ustar extracts while leaving neighbouring tools/operators files intact;
+ * per-path rematerialization makes the payload match the commit tree.
+ */
+export function rematerializePayloadControlsFromGitArchive(repo,commit,payload){
+ const report=[];
+ for(const relative of ISOLATED_RUNTIME_CONTROL_FILES){
+  const posix=relative.split(path.sep).join('/');
+  const payloadFile=path.join(payload,...posix.split('/'));
+  const archived=readGitArchiveFile(repo,commit,posix);
+  fs.mkdirSync(path.dirname(payloadFile),{recursive:true});
+  const before=fs.existsSync(payloadFile)?digest(payloadFile):null;
+  fs.writeFileSync(payloadFile,archived);
+  const after=digest(payloadFile);
+  must(after===digestBytes(archived),'RUNTIME_CONTROL_PAYLOAD_ARCHIVE_MISMATCH:'+posix);
+  report.push({path:posix,before,after,restored:before!==after});
+ }
+ return Object.freeze(report);
+}
+/**
  * Ensure every isolated-runtime control is in the git archive export and payload,
  * that the operator scripts match HEAD after clean filters, then copy snapshot
  * bytes into attempt/control (never CRLF working-tree bytes).
@@ -270,19 +291,20 @@ export function assertAndMaterializeIsolatedRuntimeControls(repo,attempt,operato
  const payload=path.join(attempt,'payload');
  const control=path.join(attempt,'control');
  fs.mkdirSync(control,{recursive:true});
+ rematerializePayloadControlsFromGitArchive(repo,commit,payload);
  const pending=[];
  for(const relative of ISOLATED_RUNTIME_CONTROL_FILES){
   const posix=relative.split(path.sep).join('/');
   const base=controlBasename(posix);
   const payloadFile=path.join(payload,...posix.split('/'));
   const operatorFile=path.join(operatorDir,base);
-  must(fs.existsSync(payloadFile),'RUNTIME_CONTROL_NOT_IN_SNAPSHOT:'+posix);
+  must(fs.existsSync(payloadFile),'RUNTIME_CONTROL_NOT_IN_PAYLOAD:'+posix);
   must(fs.existsSync(operatorFile),'RUNTIME_CONTROL_OPERATOR_MISSING:'+posix);
   const archived=readGitArchiveFile(repo,commit,posix);
   const payloadBytes=fs.readFileSync(payloadFile);
   must(digestBytes(payloadBytes)===digestBytes(archived),'RUNTIME_CONTROL_PAYLOAD_ARCHIVE_MISMATCH:'+posix);
   must(gitCleanHashObject(repo,posix,operatorFile)===gitRevParseBlob(repo,commit,posix),
-   'RUNTIME_CONTROL_NOT_IN_SNAPSHOT:'+posix);
+   'RUNTIME_CONTROL_OPERATOR_BLOB_MISMATCH:'+posix);
   pending.push({posix,base,archived});
  }
  const materialized=[];
@@ -293,6 +315,74 @@ export function assertAndMaterializeIsolatedRuntimeControls(repo,attempt,operato
   materialized.push({path:item.posix,basename:item.base,sha256:digestBytes(item.archived)});
  }
  return Object.freeze({commit,controls:materialized});
+}
+/** Real git ls-tree / check-attr / archive / extract probe used by Windows CI. */
+export function probeIsolatedRuntimeGitArchive(repo,attempt){
+ const commit=command('git',['-C',repo,'rev-parse','HEAD'],repo);
+ const payload=path.join(attempt,'payload');
+ fs.mkdirSync(payload,{recursive:true});
+ const tree=[];
+ for(const relative of ISOLATED_RUNTIME_CONTROL_FILES){
+  const posix=relative.split(path.sep).join('/');
+  const ls=spawnSync('git',['-C',repo,'ls-tree',commit,'--',posix],{encoding:'utf8',windowsHide:true,shell:false});
+  must(!ls.error&&ls.status===0&&ls.stdout.includes(posix),'RUNTIME_CONTROL_BLOB_MISSING:'+posix);
+  const attr=spawnSync('git',['-C',repo,'check-attr','-a','--',posix],{encoding:'utf8',windowsHide:true,shell:false});
+  tree.push({path:posix,lsTree:(ls.stdout||'').trim(),attrs:(attr.stdout||'').trim()});
+ }
+ const archive=path.join(attempt,'source.tar');
+ const packed=spawnSync('git',['-C',repo,'-c','core.autocrlf=false','-c','core.eol=lf','archive','--format=tar',commit],
+  {shell:false,windowsHide:true,maxBuffer:128*1024*1024});
+ must(!packed.error&&packed.status===0&&packed.stdout?.length,'RUNTIME_ARCHIVE_FAILED');
+ fs.writeFileSync(archive,packed.stdout,{flag:'wx'});
+ const list=spawnSync('tar',['-tf',archive],{encoding:'utf8',windowsHide:true,shell:false,maxBuffer:32*1024*1024});
+ must(!list.error&&list.status===0,'RUNTIME_COMMAND_FAILED:tar-list');
+ const members=new Set((list.stdout||'').split(/\r?\n/).map((line)=>line.trim()).filter(Boolean));
+ const env=sterileEnvironment(attempt);
+ command('tar',['-xf',archive,'-C',payload],attempt,path.join(attempt,'extract.log'),env);
+ const afterBulk=[];
+ for(const relative of ISOLATED_RUNTIME_CONTROL_FILES){
+  const posix=relative.split(path.sep).join('/');
+  const payloadFile=path.join(payload,...posix.split('/'));
+  afterBulk.push({
+   path:posix,
+   archivedMember:members.has(posix)||members.has('./'+posix),
+   existsAfterBulkTar:fs.existsSync(payloadFile),
+  });
+ }
+ const restored=rematerializePayloadControlsFromGitArchive(repo,commit,payload);
+ const afterRestore=ISOLATED_RUNTIME_CONTROL_FILES.map((relative)=>{
+  const posix=relative.split(path.sep).join('/');
+  return {path:posix,exists:fs.existsSync(path.join(payload,...posix.split('/')))};
+ });
+ must(afterRestore.every((row)=>row.exists),'RUNTIME_CONTROL_NOT_IN_PAYLOAD');
+ // Synthetic clean operator dir from archive bytes (LF), independent of a dirty WT.
+ const operatorDir=path.join(attempt,'operator-from-archive');
+ fs.mkdirSync(operatorDir,{recursive:true});
+ const workingTree=[];
+ for(const relative of ISOLATED_RUNTIME_CONTROL_FILES){
+  const posix=relative.split(path.sep).join('/');
+  const base=controlBasename(posix);
+  const archived=readGitArchiveFile(repo,commit,posix);
+  fs.writeFileSync(path.join(operatorDir,base),archived,{flag:'wx'});
+  const wt=path.join(repo,...posix.split('/'));
+  workingTree.push({
+   path:posix,
+   workingTreeExists:fs.existsSync(wt),
+   matchesBlob:fs.existsSync(wt)&&gitCleanHashObject(repo,posix,wt)===gitRevParseBlob(repo,commit,posix),
+  });
+ }
+ const control=assertAndMaterializeIsolatedRuntimeControls(repo,attempt,operatorDir);
+ return Object.freeze({
+  commit,
+  tree,
+  tarMemberCount:members.size,
+  afterBulk,
+  restored,
+  workingTree,
+  controls:control.controls,
+  commercial_ready:false,
+  commercial_gate:'SCM_COMMERCIAL_CHANNEL_IDENTITY_INTEROP_NOT_PROVEN',
+ });
 }
 export function stage(repo,attempt,pnpm,addon,addonHash){
  must(path.relative(repo,attempt)!==''&&!inside(repo,attempt)&&!inside(attempt,repo),'RUNTIME_ATTEMPT_OVERLAPS_SOURCE');
@@ -311,9 +401,18 @@ export function stage(repo,attempt,pnpm,addon,addonHash){
  must(packed.status===0&&!packed.error,'RUNTIME_ARCHIVE_FAILED');
  fs.writeFileSync(archive,packed.stdout,{flag:'wx'});
  command('tar',['-xf',archive,'-C',payload],attempt,path.join(attempt,'extract.log'),env);
- for(const relative of ISOLATED_RUNTIME_CONTROL_FILES){
-  must(fs.existsSync(path.join(payload,...relative.split('/'))),'RUNTIME_CONTROL_NOT_IN_SNAPSHOT:'+relative);
- }
+ // Bulk tar on Windows may omit individual ustar members under tools/operators
+ // even when `git archive` lists them; rematerialize each control from a
+ // per-path archive member before any install/smoke work.
+ const afterBulk=ISOLATED_RUNTIME_CONTROL_FILES.map((relative)=>{
+  const posix=relative.split(path.sep).join('/');
+  return {path:posix,existsAfterBulkTar:fs.existsSync(path.join(payload,...posix.split('/')))};
+ });
+ writeNew(path.join(attempt,'control-bulk-extract.json'),{
+  schema:1,commit:source.commit,afterBulk,
+  note:'existsAfterBulkTar=false for a listed archive member is the Windows bulk-tar omission signature',
+ });
+ rematerializePayloadControlsFromGitArchive(repo,source.commit,payload);
  must(digest(path.join(payload,'pnpm-lock.yaml'))===source.lockSha256,'RUNTIME_LOCK_CHANGED');
  const steps=installationSteps(payload,attempt,pnpm);
  must(command(steps[0][0],steps[0][1],payload,path.join(attempt,'pnpm-version.log'),env)==='9.15.0','RUNTIME_PNPM_MISMATCH');
@@ -410,6 +509,11 @@ if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.ur
     commercial_ready:false,
     commercial_gate:'SCM_COMMERCIAL_CHANNEL_IDENTITY_INTEROP_NOT_PROVEN',
    }));
+  }
+  else if(mode==='probe-archive'){
+   const result=probeIsolatedRuntimeGitArchive(args[0],args[1]);
+   console.log(JSON.stringify(result,null,2));
+   console.log('ISOLATED_RUNTIME_ARCHIVE_PROBE=PASS');
   }
   else if(mode==='runners'){
    const scripts=runnerCandidates(args[0]);
