@@ -63,8 +63,14 @@ export function inventory(root){
  }
  walk(root);return rows;
 }
+// PS 5.1 Get-Acl/Set-Acl need \\?\ for paths near MAX_PATH. Lab roots under
+// C:\CamachoPosScmLab\<32hex>\runtimes\<32hex>\payload plus pnpm virtual-store
+// (max-length 32) still reach ~280 with packages such as @opentelemetry/*.
+// Keep a hard ceiling, but allow the observed lab envelope; RuntimeWin32Path
+// in windows-scm-isolated-runtime.ps1 prefixes \\?\ before ACL sealing.
+export const ACL_PATH_LENGTH_LIMIT=320;
 export function assertAclPathLengths(root,files){
- must(files.every(file=>path.join(root,file.path).length<250),'RUNTIME_PATH_TOO_LONG_FOR_PS51');
+ must(files.every(file=>path.join(root,file.path).length<ACL_PATH_LENGTH_LIMIT),'RUNTIME_PATH_TOO_LONG_FOR_PS51');
 }
 export function verifyTree(root,expected){
  const actual=inventory(root);

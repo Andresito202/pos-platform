@@ -23,10 +23,18 @@ $runtimeOperatorSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Valu
 $preparationLock=$null
 . (Join-Path $PSScriptRoot 'windows-scm-junction-acl.ps1')
 function RuntimeMust([bool]$ok,[string]$code){if(-not $ok){throw $code}}
+function RuntimeWin32Path([string]$path){
+ # Prefix \\?\ so Get-Acl/Set-Acl can seal pnpm trees past classic MAX_PATH.
+ $full=[IO.Path]::GetFullPath($path)
+ if($full.StartsWith('\\?\')){return $full}
+ if($full.Length -lt 248){return $full}
+ if($full.StartsWith('\\')){return '\\?\UNC\'+$full.Substring(2)}
+ return '\\?\'+$full
+}
 function RuntimeNoReparse([string]$path){
  $cursor=[IO.Path]::GetFullPath($path)
  while($cursor){
-  $item=Get-Item -LiteralPath $cursor -Force -ErrorAction Stop
+  $item=Get-Item -LiteralPath (RuntimeWin32Path $cursor) -Force -ErrorAction Stop
   RuntimeMust (-not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) 'RUNTIME_REPARSE_REJECTED'
   $parent=[IO.Path]::GetDirectoryName($cursor)
   if($parent -eq $cursor){break};$cursor=$parent
@@ -46,8 +54,9 @@ function RuntimeAcl([bool]$directory,[bool]$writable=$false){
 }
 function RuntimeCheckAcl([string]$path,[bool]$writable=$false){
  RuntimeNoReparse $path
- $item=Get-Item -LiteralPath $path -Force
- $actual=Get-Acl -LiteralPath $path
+ $win32=RuntimeWin32Path $path
+ $item=Get-Item -LiteralPath $win32 -Force
+ $actual=Get-Acl -LiteralPath $win32
  RuntimeMust $actual.AreAccessRulesProtected 'RUNTIME_ACL_NOT_PROTECTED'
  RuntimeMust ($actual.GetOwner([Security.Principal.SecurityIdentifier]).Value -in @('S-1-5-18','S-1-5-32-544',$runtimeOperatorSid)) 'RUNTIME_UNTRUSTED_OWNER'
  $expected=RuntimeAcl $item.PSIsContainer $writable
@@ -66,8 +75,9 @@ function RuntimeCheckAcl([string]$path,[bool]$writable=$false){
  }
 }
 function RuntimeTargetAcl([string]$path,[bool]$writable=$false){
- $item=Get-Item -LiteralPath $path -Force
- $acl=Get-Acl -LiteralPath $path
+ $win32=RuntimeWin32Path $path
+ $item=Get-Item -LiteralPath $win32 -Force
+ $acl=Get-Acl -LiteralPath $win32
  # Retain Windows' existing DACL metadata (including AI) for exact recovery.
  $acl.SetAccessRuleProtection($true,$false)
  foreach($ace in @($acl.GetAccessRules($true,$false,[Security.Principal.SecurityIdentifier]))){$acl.RemoveAccessRuleSpecific($ace)}
@@ -79,8 +89,9 @@ function RuntimeSeal([string[]]$paths,[string]$journal,[string]$work){
  # No ownership changes. Junctions are sealed separately through pinned handles.
  $changes=@(foreach($path in @($paths | Sort-Object {$_.Split('\').Count} -Descending)){
   RuntimeNoReparse $path
-  $item=Get-Item -LiteralPath $path -Force
-  $before=Get-Acl -LiteralPath $path
+  $win32=RuntimeWin32Path $path
+  $item=Get-Item -LiteralPath $win32 -Force
+  $before=Get-Acl -LiteralPath $win32
   RuntimeMust ($before.GetOwner([Security.Principal.SecurityIdentifier]).Value -in @('S-1-5-18','S-1-5-32-544',$runtimeOperatorSid)) 'RUNTIME_UNTRUSTED_OWNER'
   foreach($ace in $before.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
    RuntimeMust ($ace.AccessControlType -ne 'Deny') 'RUNTIME_DENY_REQUIRES_REVIEW'
@@ -97,12 +108,13 @@ function RuntimeSeal([string[]]$paths,[string]$journal,[string]$work){
  try{$bytes=[Text.Encoding]::UTF8.GetBytes($json);$stream.Write($bytes,0,$bytes.Length)}finally{$stream.Dispose()}
  foreach($change in $changes){
   RuntimeNoReparse $change.Path
-  $now=Get-Acl -LiteralPath $change.Path
+  $win32=RuntimeWin32Path $change.Path
+  $now=Get-Acl -LiteralPath $win32
   RuntimeMust ($now.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access) -eq $change.Before) 'RUNTIME_CONCURRENT_ACL_CHANGE'
   $desired=RuntimeTargetAcl $change.Path ($change.Path -eq $work)
   RuntimeMust ($desired.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access) -eq $change.Expected) 'RUNTIME_CONCURRENT_TARGET_ACL_CHANGE'
-  Set-Acl -LiteralPath $change.Path -AclObject $desired
-  RuntimeMust ((Get-Acl -LiteralPath $change.Path).GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access) -eq $change.Expected) 'RUNTIME_POSTWRITE_SDDL_CHANGED'
+  Set-Acl -LiteralPath $win32 -AclObject $desired
+  RuntimeMust ((Get-Acl -LiteralPath $win32).GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access) -eq $change.Expected) 'RUNTIME_POSTWRITE_SDDL_CHANGED'
   RuntimeCheckAcl $change.Path ($change.Path -eq $work)
  }
 }
@@ -116,15 +128,16 @@ function RuntimeRestore([string]$attempt,[string]$journal){
    $target=[IO.Path]::GetFullPath($change.Path)
    RuntimeMust ($target.StartsWith($attempt+'\',[StringComparison]::OrdinalIgnoreCase) -or $target -eq $attempt) 'RUNTIME_RECOVERY_PATH_REJECTED'
    RuntimeNoReparse $target
-   RuntimeMust ((Get-Item -LiteralPath $target).PSIsContainer -eq $change.Directory) 'RUNTIME_RECOVERY_KIND_CHANGED'
-   $acl=Get-Acl -LiteralPath $target
+   $win32=RuntimeWin32Path $target
+   RuntimeMust ((Get-Item -LiteralPath $win32).PSIsContainer -eq $change.Directory) 'RUNTIME_RECOVERY_KIND_CHANGED'
+   $acl=Get-Acl -LiteralPath $win32
    RuntimeMust ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq $change.Owner) 'RUNTIME_RECOVERY_OWNER_CHANGED'
    $current=$acl.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access)
    if($current -eq $change.Before){continue}
    RuntimeMust ($current -eq $change.Expected) 'RUNTIME_RECOVERY_CONCURRENT_ACL'
    $acl.SetSecurityDescriptorSddlForm($change.Before,[Security.AccessControl.AccessControlSections]::Access)
-   Set-Acl -LiteralPath $target -AclObject $acl
-   RuntimeMust ((Get-Acl -LiteralPath $target).GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access) -eq $change.Before) 'RUNTIME_RECOVERY_UNVERIFIED'
+   Set-Acl -LiteralPath $win32 -AclObject $acl
+   RuntimeMust ((Get-Acl -LiteralPath $win32).GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access) -eq $change.Before) 'RUNTIME_RECOVERY_UNVERIFIED'
   }catch{$ok=$false;Write-Host ('RUNTIME_RECOVERY_REVIEW='+$change.Path)}
  }
  return $ok
@@ -134,7 +147,7 @@ function RuntimeCheckOperatorWork([string]$path){
  while($stack.Count -gt 0){
   foreach($item in Get-ChildItem -LiteralPath $stack.Pop() -Force){
    RuntimeNoReparse $item.FullName
-   $acl=Get-Acl -LiteralPath $item.FullName
+   $acl=Get-Acl -LiteralPath (RuntimeWin32Path $item.FullName)
    RuntimeMust ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -in @('S-1-5-18','S-1-5-32-544',$runtimeOperatorSid)) 'RUNTIME_OPERATOR_CACHE_OWNER_UNTRUSTED'
    foreach($ace in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){
     $write=[Security.AccessControl.FileSystemRights]::Write -bor [Security.AccessControl.FileSystemRights]::Delete -bor [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor [Security.AccessControl.FileSystemRights]::ChangePermissions -bor [Security.AccessControl.FileSystemRights]::TakeOwnership -bor 0x10000000 -bor 0x40000000

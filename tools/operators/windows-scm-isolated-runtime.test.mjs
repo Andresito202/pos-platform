@@ -273,6 +273,9 @@ Ensure $blocked 'SERVICE_CACHE_POISONING_NOT_REJECTED'
 
 test('long paths fail before PowerShell ACL sealing',()=>fixture(root=>{
  assert.doesNotThrow(()=>assertAclPathLengths(root,[{path:'short.js'}]));
+ // Observed Camacho lab envelope reaches ~283 with @opentelemetry under pnpm
+ // virtual-store-dir-max-length=32; allow <320 and still reject pathological trees.
+ assert.doesNotThrow(()=>assertAclPathLengths(root,[{path:('nest/'.repeat(30))+'file.js'}]));
  assert.throws(()=>assertAclPathLengths(root,[{path:'long/'.repeat(60)+'file.js'}]),/PATH_TOO_LONG_FOR_PS51/);
 }));
 

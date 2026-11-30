@@ -99,8 +99,10 @@ if($LASTEXITCODE -ne 0){throw 'PREPARACION_NO_LISTA_REVISAR_INTENTO'}
 
 Se utiliza store propio y package-import-method=copy. Los nombres del virtual
 store se acortan mediante virtual-store-dir-max-length=32 (pnpm 9.15.0).
-Antes de sellar se rechazan rutas de 250 caracteres o más, para fallar de forma
-explícita antes de los límites de las API de PowerShell 5.1, sin cambiar Windows. --frozen-lockfile rechaza
+Antes de sellar se rechazan rutas de 320 caracteres o más. El techo anterior de
+250 rechazaba árboles reales de pnpm bajo `C:\CamachoPosScmLab\<32hex>\runtimes\<guid>\payload`
+(p. ej. `@opentelemetry/*` ≈283). `RuntimeWin32Path` antepone `\\?\` a Get-Acl/Set-Acl
+para sellar ese sobre; el rechazo en 320 sigue cortando árboles patológicos. --frozen-lockfile rechaza
 drift y --ignore-scripts evita ejecutar postinstall del workspace y de paquetes
 no autorizados. Git archive fija core.autocrlf=false/core.eol=lf; el hash del
 lockfile se compara contra el blob de Git, no contra una conversión CRLF local.
