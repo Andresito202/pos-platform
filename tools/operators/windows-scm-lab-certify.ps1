@@ -27,6 +27,16 @@ $git='C:\Program Files\Git\cmd\git.exe'
 $gate='SCM_COMMERCIAL_CHANNEL_IDENTITY_INTEROP_NOT_PROVEN'
 function Must([bool]$ok,[string]$code){ if(-not $ok){ throw $code } }
 function Say([string]$k,[string]$v){ Write-Host ($k+'='+$v) }
+function Invoke-NodeExitCode([string[]]$NodeArgs){
+  # Native stderr under ErrorActionPreference=Stop becomes a terminating error even
+  # when the caller expects a non-zero exit (commercial preflight reject of lab paths).
+  $prev=$ErrorActionPreference
+  $ErrorActionPreference='Continue'
+  try{
+    & $node @NodeArgs 2>$null | Out-Null
+    return [int]$LASTEXITCODE
+  }finally{ $ErrorActionPreference=$prev }
+}
 
 try {
   Write-Host '=== CAMACHO POS | SCM LAB CERTIFY (LOCAL-04) ==='
@@ -71,8 +81,8 @@ try {
     & powershell.exe -NoProfile -File (Join-Path $PSScriptRoot 'windows-scm-lab-gate.ps1') -Mode Status -LabRoot $lab
     if($LASTEXITCODE -ne 0){ exit $LASTEXITCODE }
     # Isolation: commercial preflight must reject lab paths.
-    & $node (Join-Path $PSScriptRoot 'scm-provision-preflight.mjs') $serviceProvision $desktopProvision 2>$null
-    Must ($LASTEXITCODE -ne 0) 'COMMERCIAL_PREFLIGHT_MUST_REJECT_LAB'
+    $commercialReject=Invoke-NodeExitCode @((Join-Path $PSScriptRoot 'scm-provision-preflight.mjs'),$serviceProvision,$desktopProvision)
+    Must ($commercialReject -ne 0) 'COMMERCIAL_PREFLIGHT_MUST_REJECT_LAB'
     Say 'ISOLATION' 'COMMERCIAL_PREFLIGHT_REJECTS_LAB'
     Say 'SCM_LAB_STATUS' 'READY_FOR_CERTIFY_PHASES'
     return
@@ -106,8 +116,8 @@ try {
     & $node (Join-Path $PSScriptRoot 'scm-lab-provision-preflight.mjs') $serviceProvision $desktopProvision
     Must ($LASTEXITCODE -eq 0) 'LAB_PREFLIGHT_FAILED'
     # Isolation assert after remint
-    & $node (Join-Path $PSScriptRoot 'scm-provision-preflight.mjs') $serviceProvision $desktopProvision 2>$null
-    Must ($LASTEXITCODE -ne 0) 'COMMERCIAL_PREFLIGHT_MUST_REJECT_LAB'
+    $commercialReject=Invoke-NodeExitCode @((Join-Path $PSScriptRoot 'scm-provision-preflight.mjs'),$serviceProvision,$desktopProvision)
+    Must ($commercialReject -ne 0) 'COMMERCIAL_PREFLIGHT_MUST_REJECT_LAB'
     Say 'REMINT' 'OK'
   }
 
