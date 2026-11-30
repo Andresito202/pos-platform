@@ -17,7 +17,7 @@ param(
   [ValidateSet('Status','Physical')][string]$Mode='Status',
   [Parameter(Mandatory=$true)][string]$LabRoot,
   [string]$IsolatedRuntime,
-  [string]$LabSignerThumbprint='D66CDBD8B1564BF4B8A8F0664A3DCD17C39D0911'
+  [string]$LabSignerThumbprint='B87995347CF31A7741E77A25A33BE40222D04428'
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'

@@ -84,7 +84,7 @@ try {
  Gate 'A_SCM_LAB_IMAGE_PATH' ($null -ne $svc -and (Test-WindowsScmLabImagePath $svc.PathName $wrapper))
  if(FileExists $wrapper){
   $sig=Get-AuthenticodeSignature -LiteralPath $wrapper
-  Gate 'A_LAB_SIGNED_WINSW' ($sig.Status -eq 'Valid' -and $null -ne $sig.SignerCertificate -and $sig.SignerCertificate.Thumbprint -eq 'D66CDBD8B1564BF4B8A8F0664A3DCD17C39D0911')
+  Gate 'A_LAB_SIGNED_WINSW' ($sig.Status -eq 'Valid' -and $null -ne $sig.SignerCertificate -and $sig.SignerCertificate.Thumbprint -eq 'B87995347CF31A7741E77A25A33BE40222D04428')
  }else{Gate 'A_LAB_SIGNED_WINSW' $false}
  Gate 'B_DESKTOP_DPAPI_PRESENT' (FileExists (Join-Path $dp 'receiver.dpapi.json'))
  Gate 'B_SERVICE_DPAPI_SELF_ENROLLED' $serviceAttested
