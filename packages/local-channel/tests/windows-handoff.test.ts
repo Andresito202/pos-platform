@@ -221,3 +221,12 @@ windowsIt("real Windows receiver rejects inherited directory ACL before writing"
  try{expect(()=>prepareWindowsHandoffReceiver(file,installation,device)).toThrow("HANDOFF_NATIVE_REJECTED");}
  finally{if(!dir.startsWith(join(tmpdir(),"pos-handoff-denied-")))throw Error("TEST_PATH_REJECTED");rmSync(dir,{recursive:true,force:true});}
 },30000);
+
+describe("handoffNative spawn budget",()=>{
+ it("keeps PowerShell spawn timeout at or above lab cold-start budget",()=>{
+  const src=readFileSync(new URL("../src/windows-handoff-native.ts",import.meta.url),"utf8");
+  const match=src.match(/timeout:(\d+)/);
+  expect(match).not.toBeNull();
+  expect(Number(match![1])).toBeGreaterThanOrEqual(120_000);
+ });
+});
