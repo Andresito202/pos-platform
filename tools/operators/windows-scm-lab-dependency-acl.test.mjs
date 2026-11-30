@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+﻿import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,6 +13,7 @@ function run(body){
  const prelude=String.raw`
  $ErrorActionPreference='Stop'
  Set-StrictMode -Version Latest
+ Import-Module Microsoft.PowerShell.Security -ErrorAction Stop
  $tokens=$null;$errors=$null
  $ast=[Management.Automation.Language.Parser]::ParseFile($env:CAMACHO_ACL_SCRIPT,[ref]$tokens,[ref]$errors)
  if($errors.Count -ne 0){throw 'SCRIPT_PARSE_FAILED'}
@@ -81,6 +82,21 @@ test('InheritOnly does not falsely establish access on the directory itself',win
  Ensure ((InspectRead $fixture $true).NeedsGrant) 'INHERIT_ONLY_ACCEPTED'
  GrantRead $fixture $true
  Ensure (-not (InspectRead $fixture $true).NeedsGrant) 'DIRECTORY_ACCESS_UNVERIFIED'
+`));
+test('sealed isolated-runtime directory RX (InheritanceFlags=None) is already sufficient',windows,()=>run(String.raw`
+ $dir=Join-Path $fixture 'sealed-dir';[void][IO.Directory]::CreateDirectory($dir)
+ $acl=Get-Acl -LiteralPath $dir
+ $acl.SetAccessRuleProtection($true,$false)
+ @($acl.Access)|ForEach-Object{[void]$acl.RemoveAccessRule($_)}
+ foreach($id in @([Security.Principal.SecurityIdentifier]::new('S-1-5-18'),[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))){
+  $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($id,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
+ }
+ $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'ReadAndExecute','None','None','Allow'))
+ Set-Acl -LiteralPath $dir -AclObject $acl
+ $before=Sddl $dir
+ Ensure (-not (InspectRead $dir $true).NeedsGrant) 'SEALED_NONE_INHERIT_NOT_ACCEPTED'
+ GrantRead $dir $true
+ Ensure ((Sddl $dir) -eq $before -and $script:aclChanges.Count -eq 0) 'SEALED_DIRECTORY_MUTATED'
 `));
 test('rollback restores only changes made by this invocation',windows,()=>run(String.raw`
  $before=Sddl $file;GrantRead $file $false
@@ -275,3 +291,4 @@ Ensure ($blocked -and $script:aclChanges.Count -eq 1) 'CONCURRENT_WRITE_ACCEPTED
 Ensure (-not (UndoReadChanges)) 'CONCURRENT_ROLLBACK_ACCEPTED'
 Ensure ((Sddl $file) -eq $concurrent) 'CONCURRENT_ACL_OVERWRITTEN'
 `));
+

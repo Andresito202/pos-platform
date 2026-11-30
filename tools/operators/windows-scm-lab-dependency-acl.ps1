@@ -97,8 +97,15 @@ function InspectRead([string]$path,[bool]$directory){
       ($ace.FileSystemRights -band $write) -ne 0){throw 'PNPM_EXISTING_SERVICE_WRITE_REQUIRES_REVIEW'}
    if($ace.IdentityReference.Value -eq $serviceSid -and $ace.AccessControlType -eq 'Allow' -and
       ($ace.FileSystemRights -band $rights) -eq $rights -and
-      ($ace.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -eq 0 -and
-      (-not $directory -or ($ace.InheritanceFlags -band $inherit) -eq $inherit)){$exists=$true}
+      ($ace.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -eq 0){
+    # Isolated-runtime seals directories with service RX + InheritanceFlags=None
+    # (explicit per-path DACLs). Accept that sealed form as already sufficient so
+    # GrantRead does not add a second inherited ACE that later fails
+    # RuntimeCheckAcl (RUNTIME_RX_OR_WRITE_ISOLATION_FAILED / UNEXPECTED_ACE).
+    if(-not $directory){$exists=$true}
+    elseif(($ace.InheritanceFlags -band $inherit) -eq $inherit){$exists=$true}
+    elseif($ace.InheritanceFlags -eq [Security.AccessControl.InheritanceFlags]::None){$exists=$true}
+  }
  }
  return [pscustomobject]@{Path=$path;Directory=$directory;Acl=$acl;NeedsGrant=(-not $exists)}
 }
