@@ -462,7 +462,7 @@ export function runnerCandidates(attempt){
   "$checker=Join-Path $attempt 'control\\windows-scm-isolated-runtime.ps1'"
  ];
  const probe=[...common,
-  "& powershell.exe -NoProfile -File $checker -Mode Probe -LabRoot $lab -Attempt $attempt -Node $node",
+  "& powershell.exe -NoProfile -File $checker -Mode Probe -PreferVerifyReceipt -LabRoot $lab -Attempt $attempt -Node $node",
   "exit $LASTEXITCODE"].join('\r\n')+'\r\n';
  const physical=[...common,
   "& powershell.exe -NoProfile -File $checker -Mode Verify -RequireScmProbe -PreferVerifyReceipt -LabRoot $lab -Attempt $attempt -Node $node",

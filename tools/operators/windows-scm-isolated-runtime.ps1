@@ -342,7 +342,12 @@ try{
  $receiptDir=Join-Path $attemptPath ('work\'+$compilerRole)
  $receiptReuse=$false
  if($PreferVerifyReceipt){
-  $candidates=@(Get-ChildItem -LiteralPath $receiptDir -Filter 'verify-receipt-*.json' -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending)
+  # Role-local receipts plus attempt-shared receipts (SYSTEM/Admin owned) so the
+  # SCM Probe can reuse an operator full-verify without a second deep ACL walk.
+  $candidates=@()
+  $candidates+=@(Get-ChildItem -LiteralPath $attemptPath -Filter 'verify-receipt-shared-*.json' -ErrorAction SilentlyContinue)
+  $candidates+=@(Get-ChildItem -LiteralPath $receiptDir -Filter 'verify-receipt-*.json' -ErrorAction SilentlyContinue)
+  $candidates=@($candidates | Sort-Object LastWriteTimeUtc -Descending)
   foreach($receiptFile in $candidates){
    try{
     RuntimeNoReparse $receiptFile.FullName
@@ -356,7 +361,8 @@ try{
     if($receipt.junctionPlanSha256 -ne $ready.junctionPlanSha256){continue}
     if($receipt.controlNodeSha256 -ne $ready.controlNodeSha256){continue}
     if($receipt.controlPsSha256 -ne $ready.controlPsSha256){continue}
-    if($receipt.callerRole -ne $compilerRole){continue}
+    $isShared=($receiptFile.Name -like 'verify-receipt-shared-*')
+    if((-not $isShared) -and $receipt.callerRole -ne $compilerRole){continue}
     if($receiptFile.LastWriteTimeUtc -le (Get-Item -LiteralPath $readyPath).LastWriteTimeUtc){continue}
     $receiptReuse=$true
     Write-Host ('ISOLATED_RUNTIME_VERIFY_RECEIPT=REUSED:'+$receiptFile.Name)
@@ -393,7 +399,14 @@ try{
   [IO.File]::WriteAllText($stampPath,(ConvertTo-Json $stamp -Compress),[Text.UTF8Encoding]::new($false))
   Set-Acl -LiteralPath $stampPath -AclObject (RuntimeAcl $false)
   RuntimeCheckAcl $stampPath
-  Write-Host ('ISOLATED_RUNTIME_VERIFY_RECEIPT=WRITTEN:'+(Split-Path -Leaf $stampPath))
+  $sharedPath=Join-Path $attemptPath ('verify-receipt-shared-'+[guid]::NewGuid().ToString('N')+'.json')
+  $sharedStamp=[ordered]@{}
+  foreach($k in $stamp.Keys){$sharedStamp[$k]=$stamp[$k]}
+  $sharedStamp.scope='attempt-shared'
+  [IO.File]::WriteAllText($sharedPath,(ConvertTo-Json $sharedStamp -Compress),[Text.UTF8Encoding]::new($false))
+  Set-Acl -LiteralPath $sharedPath -AclObject (RuntimeAcl $false)
+  RuntimeCheckAcl $sharedPath
+  Write-Host ('ISOLATED_RUNTIME_VERIFY_RECEIPT=WRITTEN:'+(Split-Path -Leaf $stampPath)+'+'+(Split-Path -Leaf $sharedPath))
  }else{
   Write-Host 'ISOLATED_RUNTIME_VERIFY_RECEIPT=DEEP_ACL_WALK_SKIPPED_HASH_JUNCTION_READY_STILL_CHECKED'
  }
