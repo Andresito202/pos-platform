@@ -21,10 +21,12 @@ export function decodeScmCapsulePrefix(bytes:Buffer):
  const capsule=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes.subarray(4,4+length))) as unknown;
  return {complete:true,capsule,consumed:4+length};
 }
+/** Capsule receive budget — must cover service establish after accept (pre-sealed). */
+export const SCM_CAPSULE_RECEIVE_TIMEOUT_MS=15_000;
 function receiveCapsule(socket:Socket):Promise<unknown>{
  return new Promise((resolve,reject)=>{
   let bytes=Buffer.alloc(0);let settled=false;
-  const timer=setTimeout(()=>fail(),5000);timer.unref();
+  const timer=setTimeout(()=>fail(),SCM_CAPSULE_RECEIVE_TIMEOUT_MS);timer.unref();
   const cleanup=()=>{clearTimeout(timer);socket.off("data",data);socket.off("close",fail);socket.off("error",fail);};
   const fail=()=>{if(settled)return;settled=true;cleanup();socket.destroy();reject(Error("SCM_HANDOFF_DELIVERY_REJECTED"));};
   const data=(chunk:Buffer)=>{if(settled)return;try{
@@ -55,7 +57,16 @@ export async function connectWindowsScmClient(p:WindowsScmHandoffProvision,hands
   await client.connect(handshake);
   return {request:(input:unknown)=>{
     try{pipe.recheck();if(Date.now()<Date.parse(h.not_before)||Date.now()>=Date.parse(h.expires_at))throw Error("SCM_HANDOFF_EXPIRED");return client.request(input);}
-    catch{pipe.socket.destroy();return Promise.reject(Error("SCM_CHANNEL_REJECTED"));}
+    catch(e){
+      pipe.socket.destroy();
+      // Preserve contract error codes only; never surface stack/secret material.
+      if(e instanceof Error&&/^(SCM_|WINDOWS_NATIVE_|HANDOFF_)/.test(e.message))return Promise.reject(e);
+      return Promise.reject(Error("SCM_CHANNEL_REJECTED"));
+    }
   },close:async()=>{try{await client.close();}finally{auth.destroy();}}};
- }catch{pipe.socket.destroy();authenticator?.destroy();throw Error("SCM_CHANNEL_REJECTED");}
+ }catch(e){
+  pipe.socket.destroy();authenticator?.destroy();
+  if(e instanceof Error&&/^(SCM_|WINDOWS_NATIVE_|HANDOFF_)/.test(e.message))throw e;
+  throw Error("SCM_CHANNEL_REJECTED");
+ }
 }

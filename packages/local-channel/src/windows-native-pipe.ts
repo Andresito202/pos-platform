@@ -30,14 +30,22 @@ export function readWindowsScmProvision(file:string,role:"SERVICE"|"DESKTOP",ins
 }
 const recordSchema=z.object({fd:z.number().int().nonnegative(),handle:z.unknown(),peer:z.strictObject({sid:z.string(),logonSid:z.string(),sessionId:z.number().int().nonnegative(),pid:z.number().int().positive(),creationTime:z.string().regex(/^[0-9]+$/)})});
 
+/** Canonical timeout contract — must match windows-pipe.cc kNativePipeTimeout{Min,Max}Ms. */
+export const NATIVE_PIPE_TIMEOUT_MIN_MS=10;
+export const NATIVE_PIPE_TIMEOUT_MAX_MS=60_000;
+/** Desktop CreateFile/WaitNamedPipe budget (inclusive of accept-loop gaps). */
+export const NATIVE_PIPE_CONNECT_TIMEOUT_MS=5_000;
+/** Service overlapped ConnectNamedPipe wait; transport retries on timeout. */
+export const NATIVE_PIPE_ACCEPT_TIMEOUT_MS=1_000;
+
 /** Privileged adapter. Production constructs it ONLY through the pinned loader.
  * The injectable binding is a code-level port for isolated tests, never JSON. */
 export class WindowsNativePipeAdapter implements WindowsPipeAdapter {
  constructor(private readonly p:WindowsScmHandoffProvision,private readonly native:NativePipeBinding){}
  private args():[string,string,string,string,number]{const p=this.p.handoff;return [`\\\\.\\pipe\\camacho-pos-${p.installation_id.toLowerCase()}-scm`,p.service_sid,p.recipient_sid,p.recipient_logon_sid,p.recipient_session_id];}
  listen():unknown{if(this.p.role!=="SERVICE")throw Error("SCM_SERVICE_ROLE_REQUIRED");return this.native.listen(...this.args());}
- async accept(listener:unknown){return this.adopt(await this.native.accept(listener,1000));}
- async connect(){if(this.p.role!=="DESKTOP")throw Error("SCM_DESKTOP_ROLE_REQUIRED");return this.adopt(await this.native.connect(...this.args(),5000));}
+ async accept(listener:unknown){return this.adopt(await this.native.accept(listener,NATIVE_PIPE_ACCEPT_TIMEOUT_MS));}
+ async connect(){if(this.p.role!=="DESKTOP")throw Error("SCM_DESKTOP_ROLE_REQUIRED");return this.adopt(await this.native.connect(...this.args(),NATIVE_PIPE_CONNECT_TIMEOUT_MS));}
  stop(listener:unknown):void{this.native.stop(listener);}
  private adopt(input:NativePipeRecord):AttestedWindowsPipe{
   const p=this.p.handoff;

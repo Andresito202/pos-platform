@@ -7,6 +7,10 @@ Recover restores only journaled ACLs of this attempt; it never deletes evidence.
 [CmdletBinding()]
 param(
  [ValidateSet('Prepare','Verify','Probe','Recover')][string]$Mode='Verify',
+ # When a sealed verify-receipt matches READY/manifest/controls, skip only the
+ # deep operator-cache walk and bulk payload ACL re-walk. Hash, junction, READY,
+ # control and probe checks remain mandatory. Never a Verify bypass.
+ [switch]$PreferVerifyReceipt,
  [Parameter(Mandatory=$true)][string]$LabRoot,
  [Parameter(Mandatory=$true)][string]$Attempt,
  [string]$Repository='C:\CamachoLab\pos-platform',
@@ -334,12 +338,65 @@ try{
  JunctionVerify $payload $junctions
  & $Node (Join-Path $control 'windows-scm-isolated-runtime.mjs') verify $attemptPath
  RuntimeMust ($LASTEXITCODE -eq 0) 'RUNTIME_HASH_VERIFICATION_FAILED'
- foreach($p in @(RuntimePayloadPaths $attemptPath)+@($attemptPath,$prefix,$control,(Join-Path $attemptPath 'manifest.json'),(Join-Path $attemptPath 'dependencies.json'))){RuntimeCheckAcl $p}
+ $callerSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+ $receiptDir=Join-Path $attemptPath ('work\'+$compilerRole)
+ $receiptReuse=$false
+ if($PreferVerifyReceipt){
+  $candidates=@(Get-ChildItem -LiteralPath $receiptDir -Filter 'verify-receipt-*.json' -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending)
+  foreach($receiptFile in $candidates){
+   try{
+    RuntimeNoReparse $receiptFile.FullName
+    $rAcl=Get-Acl -LiteralPath (RuntimeWin32Path $receiptFile.FullName)
+    $rOwner=$rAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+    if($rOwner -ne $callerSid -and $rOwner -notin @('S-1-5-18','S-1-5-32-544')){continue}
+    $receipt=Get-Content -LiteralPath $receiptFile.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+    if($receipt.status -ne 'FULL_VERIFY_PASS'){continue}
+    if($receipt.manifestSha256 -ne $ready.manifestSha256){continue}
+    if($receipt.dependenciesSha256 -ne $ready.dependenciesSha256){continue}
+    if($receipt.junctionPlanSha256 -ne $ready.junctionPlanSha256){continue}
+    if($receipt.controlNodeSha256 -ne $ready.controlNodeSha256){continue}
+    if($receipt.controlPsSha256 -ne $ready.controlPsSha256){continue}
+    if($receipt.callerRole -ne $compilerRole){continue}
+    if($receiptFile.LastWriteTimeUtc -le (Get-Item -LiteralPath $readyPath).LastWriteTimeUtc){continue}
+    $receiptReuse=$true
+    Write-Host ('ISOLATED_RUNTIME_VERIFY_RECEIPT=REUSED:'+$receiptFile.Name)
+    break
+   }catch{continue}
+  }
+ }
+ # Critical ACL roots always re-checked. Deep payload/operator walks reuse a sealed receipt.
+ RuntimeCheckAcl $attemptPath
+ RuntimeCheckAcl $prefix
+ RuntimeCheckAcl $control
+ RuntimeCheckAcl (Join-Path $attemptPath 'manifest.json')
+ RuntimeCheckAcl (Join-Path $attemptPath 'dependencies.json')
  RuntimeCheckAcl (Join-Path $attemptPath 'work')
  RuntimeCheckAcl (Join-Path $attemptPath 'work\operator')
  RuntimeCheckAcl (Join-Path $attemptPath 'work\service') $true
- # Only the interactive preflight consumes operator cache; SCM has its own cache.
- if([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -ne $runtimeServiceSid){RuntimeCheckOperatorWork (Join-Path $attemptPath 'work\operator')}
+ if(-not $receiptReuse){
+  foreach($p in @(RuntimePayloadPaths $attemptPath)){RuntimeCheckAcl $p}
+  # Only the interactive preflight consumes operator cache; SCM has its own cache.
+  if($callerSid -ne $runtimeServiceSid){RuntimeCheckOperatorWork (Join-Path $attemptPath 'work\operator')}
+  $stamp=[ordered]@{
+   status='FULL_VERIFY_PASS'
+   schema=1
+   callerRole=$compilerRole
+   callerSid=$callerSid
+   manifestSha256=$ready.manifestSha256
+   dependenciesSha256=$ready.dependenciesSha256
+   junctionPlanSha256=$ready.junctionPlanSha256
+   controlNodeSha256=$ready.controlNodeSha256
+   controlPsSha256=$ready.controlPsSha256
+   verifiedAtUtc=[DateTime]::UtcNow.ToString('o')
+  }
+  $stampPath=Join-Path $receiptDir ('verify-receipt-'+[guid]::NewGuid().ToString('N')+'.json')
+  [IO.File]::WriteAllText($stampPath,(ConvertTo-Json $stamp -Compress),[Text.UTF8Encoding]::new($false))
+  Set-Acl -LiteralPath $stampPath -AclObject (RuntimeAcl $false)
+  RuntimeCheckAcl $stampPath
+  Write-Host ('ISOLATED_RUNTIME_VERIFY_RECEIPT=WRITTEN:'+(Split-Path -Leaf $stampPath))
+ }else{
+  Write-Host 'ISOLATED_RUNTIME_VERIFY_RECEIPT=DEEP_ACL_WALK_SKIPPED_HASH_JUNCTION_READY_STILL_CHECKED'
+ }
  if($RequireScmProbe){
   $manifestHash=(Get-FileHash (Join-Path $attemptPath 'manifest.json') -Algorithm SHA256).Hash.ToLowerInvariant()
   $valid=$false

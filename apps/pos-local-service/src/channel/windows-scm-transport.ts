@@ -41,6 +41,9 @@ export class WindowsScmChannelTransport implements ChannelServerTransport{
   if(this.started)throw Error("SCM_TRANSPORT_ALREADY_STARTED");this.started=true;
   try{
    this.adapter=this.dependencies?.adapter??loadWindowsNativePipeAdapter(this.p);
+   // Seal before exposing the pipe so the first accept does not race Desktop's
+   // capsule receive window against a cold RSA sign on the service path.
+   this.offered();
    this.listener=this.adapter.listen();this.running=true;
   }catch(error){
    // A failed native bind must never retain the service's master key or

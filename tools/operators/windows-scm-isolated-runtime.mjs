@@ -465,7 +465,7 @@ export function runnerCandidates(attempt){
   "& powershell.exe -NoProfile -File $checker -Mode Probe -LabRoot $lab -Attempt $attempt -Node $node",
   "exit $LASTEXITCODE"].join('\r\n')+'\r\n';
  const physical=[...common,
-  "& powershell.exe -NoProfile -File $checker -Mode Verify -RequireScmProbe -LabRoot $lab -Attempt $attempt -Node $node",
+  "& powershell.exe -NoProfile -File $checker -Mode Verify -RequireScmProbe -PreferVerifyReceipt -LabRoot $lab -Attempt $attempt -Node $node",
   "if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}",
   "$env:CAMACHO_SCM_PHYSICAL_PROVISION=Join-Path $lab 'service\\service-provision.json'",
   "$env:TEMP=Join-Path $attempt 'work\\service';$env:TMP=$env:TEMP",

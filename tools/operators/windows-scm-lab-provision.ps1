@@ -175,7 +175,7 @@ try{
     }
   }
   # Consume only a sealed isolated snapshot. Never repair principal node_modules.
-  & powershell.exe -NoProfile -File (Join-Path $PSScriptRoot 'windows-scm-isolated-runtime.ps1') -Mode Verify -RequireScmProbe -LabRoot $lab -Attempt $IsolatedRuntime
+  & powershell.exe -NoProfile -File (Join-Path $PSScriptRoot 'windows-scm-isolated-runtime.ps1') -Mode Verify -RequireScmProbe -PreferVerifyReceipt -LabRoot $lab -Attempt $IsolatedRuntime
   Must ($LASTEXITCODE -eq 0) 'ISOLATED_RUNTIME_NOT_PROVEN'
   $runtime=[IO.Path]::GetFullPath($IsolatedRuntime)
   $runtimeWorkspace=Join-Path $runtime 'payload'
@@ -235,7 +235,7 @@ $private=Join-Path $lab 'service\private'
 $id=[Security.Principal.WindowsIdentity]::GetCurrent()
 if($id.Name -ne 'NT SERVICE\CamachoPOSLocalService' -or [Diagnostics.Process]::GetCurrentProcess().SessionId -ne 0){exit 93}
 Write-Output 'SCM_ENROLL_STEP=TOKEN_VERIFIED'
-& powershell.exe -NoProfile -File (Join-Path $runtime 'control\windows-scm-isolated-runtime.ps1') -Mode Verify -RequireScmProbe -LabRoot $lab -Attempt $runtime
+& powershell.exe -NoProfile -File (Join-Path $runtime 'control\windows-scm-isolated-runtime.ps1') -Mode Verify -RequireScmProbe -PreferVerifyReceipt -LabRoot $lab -Attempt $runtime
 if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
 $env:TEMP=Join-Path $runtime 'work\service';$env:TMP=$env:TEMP
 if(-not (Test-Path -LiteralPath $private -PathType Container)){

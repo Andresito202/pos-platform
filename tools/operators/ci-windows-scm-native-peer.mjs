@@ -107,15 +107,24 @@ try {
   // Disposable runner only: classify whether the unprivileged Desktop token
   // can query the SCM process token. This is diagnosis, never an auth fallback.
   // No PID, SID, token bytes, native error details or secrets are logged.
-  const nativeStage = mode === "desktop" && phase === "DESKTOP_CONNECT" &&
-    e instanceof Error && [
+  const stageNames = [
       "DESKTOP_SELF_IDENTITY", "DESKTOP_PIPE_OPEN",
       "DESKTOP_PREFACE", "DESKTOP_SERVER_ATTESTATION",
+      "CONNECT_TIMEOUT_POLICY", "CONNECT_ARGS",
+      "ACCEPT_TIMEOUT_POLICY", "ACCEPT_ARGS", "ACCEPT_BUSY",
+      "ACCEPT_WAIT", "ACCEPT_PREFACE", "ACCEPT_PEER",
       "ATTEST_SESSION", "ATTEST_SERVICE_SID_LOOKUP", "ATTEST_SCM_STATUS",
       "ATTEST_PROCESS_SESSION", "ATTEST_PROCESS_BIRTH",
       "ATTEST_PARENT_LOOKUP", "ATTEST_PARENT_BIRTH", "ATTEST_SCM_RECHECK",
       "ATTEST_PIPE_PID", "ATTEST_PIPE_SESSION", "ATTEST_SERVER_PID_BIRTH", "ATTEST_PEER_PID_RECHECK", "ATTEST_DUPLICATE_HANDLE", "ATTEST_FD_ADOPTION"
-    ].includes(e.message) ? e.message : "NOT_CLASSIFIED";
+    ];
+  // Accept legacy bare stage (G1 env) and productive WINDOWS_NATIVE_PIPE_REJECTED:<STAGE>[:...]
+  const rawMsg = e instanceof Error ? e.message : "";
+  const staged = rawMsg.startsWith("WINDOWS_NATIVE_PIPE_REJECTED:")
+    ? rawMsg.slice("WINDOWS_NATIVE_PIPE_REJECTED:".length).split(":")[0]
+    : rawMsg;
+  const nativeStage = mode === "desktop" && phase === "DESKTOP_CONNECT" &&
+    stageNames.includes(staged) ? staged : "NOT_CLASSIFIED";
   let scmTokenQuery = "NOT_CHECKED";
   if (mode === "desktop" && phase === "DESKTOP_CONNECT") {
     const probe = String.raw`

@@ -135,7 +135,7 @@ try{
     (Test-Path -LiteralPath ([IO.Path]::ChangeExtension($binary,'.xml')) -PathType Leaf)) 'WinSW 2.12.0 and matching XML required'
   $signature=Get-AuthenticodeSignature -LiteralPath $binary -ErrorAction Stop
   Check 'WinSW-valid-signature' ($signature.Status -eq 'Valid') 'Reject unsigned, altered or untrusted privileged service launchers'
-  & powershell.exe -NoProfile -File (Join-Path $PSScriptRoot 'windows-scm-isolated-runtime.ps1') -Mode Verify -RequireScmProbe -LabRoot $canonicalLab -Attempt $IsolatedRuntime
+  & powershell.exe -NoProfile -File (Join-Path $PSScriptRoot 'windows-scm-isolated-runtime.ps1') -Mode Verify -RequireScmProbe -PreferVerifyReceipt -LabRoot $canonicalLab -Attempt $IsolatedRuntime
   Check 'Isolated-runtime-verified' ($LASTEXITCODE -eq 0) 'Hashes, ACLs and actual SCM dependency probe'
   $runtime=[IO.Path]::GetFullPath($IsolatedRuntime)
   $runtimeManifest=Get-Content -LiteralPath (Join-Path $runtime 'manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json

@@ -230,3 +230,19 @@ describe("handoffNative spawn budget",()=>{
   expect(Number(match![1])).toBeGreaterThanOrEqual(120_000);
  });
 });
+
+describe("native pipe timeout contract",()=>{
+ it("keeps JS connect/accept timeouts inside the native min/max bounds",async()=>{
+  const {NATIVE_PIPE_TIMEOUT_MIN_MS,NATIVE_PIPE_TIMEOUT_MAX_MS,NATIVE_PIPE_CONNECT_TIMEOUT_MS,NATIVE_PIPE_ACCEPT_TIMEOUT_MS}=await import("../src/windows-native-pipe.js");
+  const native=readFileSync(new URL("../native/windows-pipe.cc",import.meta.url),"utf8");
+  expect(native).toMatch(/kNativePipeTimeoutMinMs\s*=\s*10/);
+  expect(native).toMatch(/kNativePipeTimeoutMaxMs\s*=\s*60000/);
+  expect(NATIVE_PIPE_TIMEOUT_MIN_MS).toBe(10);
+  expect(NATIVE_PIPE_TIMEOUT_MAX_MS).toBe(60_000);
+  expect(NATIVE_PIPE_CONNECT_TIMEOUT_MS).toBeGreaterThanOrEqual(NATIVE_PIPE_TIMEOUT_MIN_MS);
+  expect(NATIVE_PIPE_CONNECT_TIMEOUT_MS).toBeLessThanOrEqual(NATIVE_PIPE_TIMEOUT_MAX_MS);
+  expect(NATIVE_PIPE_ACCEPT_TIMEOUT_MS).toBeGreaterThanOrEqual(NATIVE_PIPE_TIMEOUT_MIN_MS);
+  expect(NATIVE_PIPE_ACCEPT_TIMEOUT_MS).toBeLessThanOrEqual(NATIVE_PIPE_TIMEOUT_MAX_MS);
+  expect(NATIVE_PIPE_CONNECT_TIMEOUT_MS).toBeGreaterThanOrEqual(NATIVE_PIPE_ACCEPT_TIMEOUT_MS);
+ });
+});
