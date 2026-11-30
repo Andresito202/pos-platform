@@ -124,8 +124,11 @@ try {
   if($doPhysical){
     Must (-not [string]::IsNullOrWhiteSpace($IsolatedRuntime)) 'ISOLATED_RUNTIME_REQUIRED'
     # Dependency ACL repair for SCM token before physical rounds.
+    # Prefer the sealed isolated payload (where one-shot actually runs vitest).
+    $depRepo=Join-Path ([IO.Path]::GetFullPath($IsolatedRuntime).TrimEnd('\')) 'payload'
+    Must (Test-Path -LiteralPath $depRepo -PathType Container) 'ISOLATED_PAYLOAD_MISSING'
     & powershell.exe -NoProfile -File (Join-Path $PSScriptRoot 'windows-scm-lab-dependency-acl.ps1') `
-      -Repository $repo -LabRoot $lab -Apply
+      -Repository $depRepo -LabRoot $lab -Apply
     Must ($LASTEXITCODE -eq 0) 'LAB_DEPENDENCY_ACL_FAILED'
     & powershell.exe -NoProfile -File (Join-Path $PSScriptRoot 'windows-scm-physical-one-shot.ps1') `
       -Run -LabRoot $lab -IsolatedRuntime $IsolatedRuntime `

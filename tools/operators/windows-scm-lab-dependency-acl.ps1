@@ -164,7 +164,12 @@ try{
  $machine=Get-CimInstance Win32_ComputerSystem
  Assert (($machine.Manufacturer+' '+$machine.Model) -match '(?i)virtual|hyper-v|vmware|virtualbox|qemu|kvm') 'VM_REQUIRED'
  $root=[IO.Path]::GetFullPath($Repository).TrimEnd('\')
- Assert ($root -ieq 'C:\CamachoLab\pos-platform') 'REPO_NOT_LAB'
+ # LOCAL-04 authorized trees: historical clone, PR worktree, or sealed isolated payload.
+ Assert (
+  $root -ieq 'C:\CamachoLab\pos-platform' -or
+  $root -ieq 'C:\CamachoLab\SCM-PR163' -or
+  ($root -match '(?i)^C:\\CamachoPosScmLab\\[0-9a-f]{32}\\runtimes\\[0-9a-f]{32}\\payload$')
+ ) 'REPO_NOT_LAB'
  $lab=[IO.Path]::GetFullPath($LabRoot).TrimEnd('\')
  Assert ($lab -match '(?i)^C:\\CamachoPosScmLab\\[0-9a-f]{32}$') 'LAB_ROOT_REJECTED'
  Assert (Test-Path -LiteralPath $lab -PathType Container) 'LAB_MISSING'
