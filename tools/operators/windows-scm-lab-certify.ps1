@@ -27,6 +27,29 @@ $git='C:\Program Files\Git\cmd\git.exe'
 $gate='SCM_COMMERCIAL_CHANNEL_IDENTITY_INTEROP_NOT_PROVEN'
 function Must([bool]$ok,[string]$code){ if(-not $ok){ throw $code } }
 function Say([string]$k,[string]$v){ Write-Host ($k+'='+$v) }
+function Seal-LabManagedProvision([string]$Path,[string]$OperatorSid,[string]$ServiceSid){
+  # remint/writeManifestPair creates provision JSON with inherited DACLs.
+  # read-managed requires AreAccessRulesProtected + Administrators/SYSTEM owner.
+  Must (Test-Path -LiteralPath $Path -PathType Leaf) ('MANAGED_PROVISION_MISSING:'+[IO.Path]::GetFileName($Path))
+  $admins=[Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+  $system=[Security.Principal.SecurityIdentifier]::new('S-1-5-18')
+  $acl=[Security.AccessControl.FileSecurity]::new()
+  $acl.SetOwner($admins)
+  $acl.SetAccessRuleProtection($true,$false)
+  foreach($sid in @($system,$admins)){
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','Allow'))
+  }
+  foreach($sid in @([Security.Principal.SecurityIdentifier]::new($OperatorSid),[Security.Principal.SecurityIdentifier]::new($ServiceSid))){
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'ReadAndExecute','Allow'))
+  }
+  Set-Acl -LiteralPath $Path -AclObject $acl -ErrorAction Stop
+  $stream=[IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+  try{
+    $chk=$stream.GetAccessControl()
+    Must ($chk.AreAccessRulesProtected) ('MANAGED_PROVISION_INHERITANCE_OPEN:'+[IO.Path]::GetFileName($Path))
+    Must ($chk.GetOwner([Security.Principal.SecurityIdentifier]).Value -eq 'S-1-5-32-544') ('MANAGED_PROVISION_OWNER_REJECTED:'+[IO.Path]::GetFileName($Path))
+  }finally{ $stream.Dispose() }
+}
 function Invoke-NodeExitCode([string[]]$NodeArgs){
   # Native stderr under ErrorActionPreference=Stop becomes a terminating error even
   # when the caller expects a non-zero exit (commercial preflight reject of lab paths).
@@ -120,6 +143,13 @@ try {
     Must ($commercialReject -ne 0) 'COMMERCIAL_PREFLIGHT_MUST_REJECT_LAB'
     Say 'REMINT' 'OK'
   }
+
+  # Always reseal after remint/keep so read-managed accepts the pair.
+  $operatorSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  $serviceSid='S-1-5-80-2399233179-3901739178-3110492099-2767556519-659945569'
+  Seal-LabManagedProvision $desktopProvision $operatorSid $serviceSid
+  Seal-LabManagedProvision $serviceProvision $operatorSid $serviceSid
+  Say 'MANAGED_PROVISION_ACL' 'SEALED'
 
   if($doPhysical){
     Must (-not [string]::IsNullOrWhiteSpace($IsolatedRuntime)) 'ISOLATED_RUNTIME_REQUIRED'
