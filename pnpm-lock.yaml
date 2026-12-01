@@ -20,8 +20,6 @@ overrides:
   dmg-builder: 26.18.1
   builder-util: 26.18.1
 
-pnpmfileChecksum: cdafz7itwl4dd7nsbnybk2otfi
-
 importers:
 
   .:
