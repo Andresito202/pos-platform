@@ -54,11 +54,17 @@ Este informe no sustituye `docs/governance/tablero-materializacion.md` ni acredi
 
 | Agente | Estado | Rama | Recuperación |
 |---|---|---|---|
-| Integración SCM diagnóstico (`bc-315b5a8d…`) | ERROR | `feat/commercial-platform-foundation` | transcript + events recuperados |
-| Repositorio del pos (`bc-fdc0772e…`) | ERROR | `cursor/wave7-factus-1766` | transcript recuperado |
-| Cobro efectivo rediseño (`bc-6baa27a8…`) | IDLE | (sin rama) | transcript recuperado |
-| Permisos de repositorio (`bc-a6f4296b…`) | IDLE | `cursor/commercial-design-review-0d11` | transcript recuperado |
-| SCM lab LOCAL-04 (`bc-924e4a21…`) | no accesible desde este entorno | PR #163 | **NO VERIFICADO** (transcript no disponible) |
+| [Integración SCM diagnóstico](bc-315b5a8d-d705-4d0d-b3c3-489d8d9dc53a) | ERROR | varias (`#127`/`#130`/`#136`/`#137`/`#138`) | transcript recuperado; prep OTel/k6/Docker **truncada sin commit** |
+| [Repositorio del pos](bc-fdc0772e-1391-4cad-b75e-ec54f0161766) | ERROR | `cursor/wave7-factus-1766` / #114 | olas 0–3 merged; #112/#114 pendientes; gate FACTUS exceptional interrumpido |
+| [Cobro efectivo rediseño](bc-6baa27a8-2533-4d42-9453-066655a80cf5) | IDLE | `cursor/commercial-design-review-0d11` | `CashPaymentDialog` **sin commit/push**; requiere worker Windows |
+| [Permisos de repositorio](bc-a6f4296b-46cb-414e-8e17-9760330b0d11) | IDLE | `cursor/commercial-design-review-0d11` / #106 | launcher design-review publicado; CashPaymentDialog Windows pendiente |
+| SCM lab LOCAL-04 (`bc-924e4a21…`) | no accesible | PR #163 | **NO VERIFICADO** (transcript no disponible) |
+
+Hallazgos clave de transcripts (no inventados):
+
+- Trabajo de cobro efectivo / HMR quedó **solo en working tree de sesión** (no GitHub) → clasificar **EXCLUSIVAMENTE LOCAL / sesión cloud no publicada**.
+- `camacho-pos-comercial` `main` carecía del header bridge hacia Central (contrato pos-platform) → corregido en PR comercial bridge-key (esta continuidad).
+- Drift documental: `backlog.md` / `materialization-state.md` aún dicen apps ABSENT frente a 4 apps en `main`.
 
 ### GitHub
 
@@ -95,27 +101,31 @@ Separado por criterio:
 
 | Ítem | Evidencia |
 |---|---|
-| CI PR #163 roto por pre-seal antes de `listen` | Fix `3afbbc38` en `cursor/scm-lab-certification-local04-0dad`: seal **después** de bind; fixtures stop/fail-closed con cache precalentada. Tests locales: 5/5 PASS. |
-| Acceso de lectura/escritura a ambos repos | Verificado vía API GitHub `permissions.push=true`. |
-| Clone + registro `camacho-pos-comercial` en el entorno cloud | Completado bajo `/agent/repos/camacho-pos-comercial`. |
-| Continuidad documental fuera del PC local | Este archivo versionado en rama de trabajo. |
+| CI PR #163 roto por pre-seal antes de `listen` | Fixes `3afbbc38` + `ac165429`: seal tras bind; fixtures tipadas. Tests locales stop/fail-closed **5/5 PASS**. |
+| Typecheck PR #163 (`cache` incompleto) | `ac165429` completa `leaseId`/`capsule` al sobrescribir cache. |
+| Bridge Central sin header en comercial `main` | `camacho-pos-comercial` branch `cursor/commercial-bridge-key-46dc` — 4 unit tests PASS. |
+| Acceso R/W ambos repos + clone comercial | Verificado. |
+| Continuidad documental fuera del PC | Este archivo + PR #164. |
 
 ## G. Cambios implementados
 
-1. Fix CI SCM transport en PR #163 (`3afbbc38`).
-2. Este informe de continuidad cloud.
-3. (Sin merge a `main`.)
+1. Fix CI SCM transport/typecheck en PR #163 (`3afbbc38`, `ac165429`).
+2. Informe de continuidad cloud (PR #164).
+3. Fix bridge key provisioning en `camacho-pos-comercial` (PR nuevo).
+4. (Sin merge a `main`.)
 
 ## H. Commits y PRs
 
-- Fix: https://github.com/Andresito202/pos-platform/commit/3afbbc38
-- PR reutilizada: https://github.com/Andresito202/pos-platform/pull/163
-- PR continuidad: (abrir desde `cursor/cloud-continuity-recovery-46dc`)
+- SCM: https://github.com/Andresito202/pos-platform/commit/ac165429
+- PR #163: https://github.com/Andresito202/pos-platform/pull/163
+- Continuidad PR #164: https://github.com/Andresito202/pos-platform/pull/164
+- Bridge comercial PR #9: https://github.com/Andresito202/camacho-pos-comercial/pull/9
 
 ## I. CI asociado al HEAD correcto
 
 - `main@dc00e43a`: checks post-merge SUCCESS (salvo FACTUS sandbox skipped).
-- PR #163 head previo `0e7a85f0`: TARGET foundation **failure** (4 tests SCM). Head con fix `3afbbc38`: CI re-disparado; no declarar PASS hasta observación exact-head.
+- PR #163 `@3afbbc38`: TARGET/typecheck **failure** por tipado de cache (corregido en `ac165429`); vulnerability audit también **failure** (`cross-spawn`/`ws`/`tar`) — tratar como deuda de supply-chain del HEAD de la PR, no como PASS.
+- PR #163 `@ac165429`: CI re-disparado; no declarar PASS hasta observación exact-head.
 
 ## J. Pruebas en este entorno
 
