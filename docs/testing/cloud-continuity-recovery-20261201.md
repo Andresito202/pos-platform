@@ -214,3 +214,30 @@ Separado por criterio:
 - No se usó `continue-on-error` para ocultar certificación.
 - No se fusionó a `main`.
 - No se publicaron secretos ni evidencias DPAPI.
+
+
+## Bloque 2 — 2026-12-01 (cloud continuation)
+
+### P1 Dependency security audit
+
+- Root cause on **main and open PRs**: transitive `cross-spawn@7.0.6` (GHSA high), `ws@8.21.3` (high), `tar@7.5.23` (high; floor override `>=7.5.23` kept the vulnerable line).
+- Fix: pnpm overrides `cross-spawn@7.1.0`, `ws>=8.23.0`, `tar>=8.0.0` + lockfile refresh.
+- Observed: `pnpm ci:vulnerability-audit` **PASS**; CI Commercial operations preparation **SUCCESS** on `#164` `@581d54b2` and `#163` `@fa59faf9`.
+
+### P2/P3 Windows SCM + G1.2 typecheck
+
+- Earlier TS6231 on `@types/node` via `D:/.pnpm-store` after vitest PASS.
+- First remediation `package-import-method=copy` **broke** Windows `argon2`/`node-gyp-build` install.
+- Current remediation: workspace `store-dir=.pnpm-store` (`.npmrc` + gitignore). HEADs: `#164` `9530c283`, `#163` `a60748f7`.
+
+### P4 Portal ↔ Central bridge
+
+- Header `x-central-commercial-bridge-key` matches `COMMERCIAL_BRIDGE_KEY_HEADER`.
+- Portal PR #9 already SUCCESS on Commercial API invariants.
+- Added Central dual-key rotation (`COMMERCIAL_BRIDGE_KEY_PREVIOUS`), wrong-key unit coverage, and isolated Portal→Central cloud smoke (`portal-central-bridge-cloud-smoke.test.ts`) **17/17** with portal provisioning tests **5/5**.
+
+### P5 CashPaymentDialog
+
+- Recoverable **source in transcripts** (uncommitted design-review); reconstructed as productive code on `cursor/cash-payment-dialog-46dc` (separate from SCM).
+- Local: SalePanel + CashPaymentDialog **42/42 PASS**.
+

@@ -248,6 +248,37 @@ describe("commercial portal bridge", () => {
     expect(res.status).toBe(403);
   });
 
+  it("forbids bridge routes with a wrong shared key", async () => {
+    const res = await post(
+      "/v1/commercial/provisioning",
+      {
+        orderId: "x",
+        orderNumber: "y",
+        customerEmail: "a@b.co",
+        licenseUnits: 1,
+        cajaRule: "ONE_LICENSE_ONE_CAJA",
+        items: [{ label: "A", quantity: 1 }],
+      },
+      { [COMMERCIAL_BRIDGE_KEY_HEADER]: "wrong-key-for-tests-min-32-characters!!" },
+    );
+    expect(res.status).toBe(403);
+    expect(res.json.code).toBe("COMMERCIAL_BRIDGE_FORBIDDEN");
+  });
+
+  it("accepts the previous bridge key during rotation", async () => {
+    const previous = "previous-bridge-key-for-tests-min-32!!";
+    const rotating = new CommercialPortalBridgeService(store, {
+      bridgeKey: BRIDGE_KEY,
+      bridgeKeyPrevious: previous,
+      trialWebhookKey: TRIAL_KEY,
+    });
+    expect(() => rotating.assertBridgeKey(previous)).not.toThrow();
+    expect(() => rotating.assertBridgeKey(BRIDGE_KEY)).not.toThrow();
+    expect(() => rotating.assertBridgeKey("wrong-key-for-tests-min-32-characters!!")).toThrow(
+      /COMMERCIAL_BRIDGE_FORBIDDEN/,
+    );
+  });
+
   it("expire-sweep revokes trials at exact 120h with offlineGrace false", async () => {
     const trialId = `trial_expire_${Date.now()}`;
     const issued = await post(
