@@ -298,3 +298,11 @@ Shared install root cause remains: `cross-spawn@7.1.0` + argon2 lifecycle → `n
 
 - **Owner Windows VM only** for `-Phase All -Apply` / certify; cloud runners remain refuse-uncertified + candidate persistence.
 - Operators inventory documented separately on #163 (42/0/37). Do not enable commercial SCM without certification.
+
+### Commercial circuit — next executable (post Portal bind/FULFILLED)
+
+Audited existing Central + local-service surfaces (no rebuild of bridge / CashPaymentDialog):
+
+1. Local acceptance → `activation-status` receipts already probed in `license-local-acceptance-postgres-probe.ts` (postgres-033).
+2. Thin enrollment client landed: `apps/pos-local-service/src/security/device-enrollment-central.ts` (`submitDeviceEnrollmentToCentral`) — prepare → `POST /v1/device-enrollment` → complete; HTTPS origin fail-closed; **3/3** unit tests. Not yet mounted in productive `main` composition.
+3. Next after enrollment: Android native token → SSA/SAS via existing `android-business-native-central.ts` / `commercial-session-artifacts.ts`.
