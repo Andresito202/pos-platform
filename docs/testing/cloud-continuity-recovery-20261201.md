@@ -279,3 +279,7 @@ Separado por criterio:
 - LOCAL-04 Apply needs isolated lab tree (`C:\CamachoPosScmLab\…` / historical Hyper-V paths), SERVICE vs Desktop identity handoff evidence, and still must keep `SCM_COMMERCIAL_CHANNEL_IDENTITY_INTEROP_NOT_PROVEN`.
 - Feasible next step without hiring infra: use existing GitHub-hosted Windows jobs + optional Cursor/self-hosted disposable Windows **lab-only** `-Phase All -Apply` when a free runner/VM is owner-provided; do **not** enable commercial SCM or contract new cloud.
 
+### TS6231 follow-up (store-dir insufficient)
+
+Exact-head `#165@636bd668`: install PASS (argon2 ignored; store under workspace `.pnpm-store`), but typecheck still failed with TS6231 resolving `@types/node` to `.pnpm-store/v3/files/<hash>`. Adding `package-import-method=copy` + `public-hoist-pattern[]=@types/*` now that argon2 is never-built.
+
