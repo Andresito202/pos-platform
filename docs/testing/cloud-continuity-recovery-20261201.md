@@ -273,3 +273,9 @@ Separado por criterio:
 - Commercial ops **SUCCESS** on `#163`/`#165` with audit overrides untouched.
 - Follow-up common fix: restore workspace `.npmrc` `store-dir=.pnpm-store` **without** `package-import-method=copy`.
 
+### LOCAL-04 cloud viability (preliminary)
+
+- GitHub `windows-2022` already runs G1.2, NSIS refuse-uncertified, SCM candidate persistence, hosted SCM feasibility — **not** full LOCAL-04 Apply certify.
+- LOCAL-04 Apply needs isolated lab tree (`C:\CamachoPosScmLab\…` / historical Hyper-V paths), SERVICE vs Desktop identity handoff evidence, and still must keep `SCM_COMMERCIAL_CHANNEL_IDENTITY_INTEROP_NOT_PROVEN`.
+- Feasible next step without hiring infra: use existing GitHub-hosted Windows jobs + optional Cursor/self-hosted disposable Windows **lab-only** `-Phase All -Apply` when a free runner/VM is owner-provided; do **not** enable commercial SCM or contract new cloud.
+
