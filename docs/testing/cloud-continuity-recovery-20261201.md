@@ -283,3 +283,18 @@ Separado por criterio:
 
 Exact-head `#165@636bd668`: install PASS (argon2 ignored; store under workspace `.pnpm-store`), but typecheck still failed with TS6231 resolving `@types/node` to `.pnpm-store/v3/files/<hash>`. Adding `package-import-method=copy` + `public-hoist-pattern[]=@types/*` now that argon2 is never-built.
 
+### Exact-head post-fix (observed 2026-12-01 cloud)
+
+| PR | Tip | Install/G1.2/SCM/Commercial/Android | TARGET |
+|---|---|---|---|
+| #163 | `067e6d77` | SUCCESS (incl. Windows SCM lab operator closure) | TypeScript+SQLite+PG SUCCESS; Windows local runtime in progress / watch |
+| #164 | `5040ebbb` | SUCCESS | TypeScript+SQLite+PG SUCCESS; Windows local runtime in progress / watch |
+| #165 | `2f734f34` → `ba648e6b` | SUCCESS on `2f734f34` | Failed e2e `sale-completed` (dialog not confirmed). Tip `ba648e6b` completes confirm-cash path in real-channel e2e |
+| Portal #10 | `3ae83c6` | — | InputJsonValue cast; commercial-api-invariants re-run |
+
+Shared install root cause remains: `cross-spawn@7.1.0` + argon2 lifecycle → `neverBuiltDependencies: ["argon2"]` + workspace `store-dir=.pnpm-store` + `package-import-method=copy` + `@types/*` hoist. Vulnerability audit path untouched (Commercial ops SUCCESS on three tips).
+
+### LOCAL-04 Apply (decision)
+
+- **Owner Windows VM only** for `-Phase All -Apply` / certify; cloud runners remain refuse-uncertified + candidate persistence.
+- Operators inventory documented separately on #163 (42/0/37). Do not enable commercial SCM without certification.
