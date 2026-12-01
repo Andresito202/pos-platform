@@ -6,11 +6,19 @@ import {
   validateCommercialHttpsOrigin,
 } from "@pos-platform/contracts";
 import type { DeviceTrustVerifier } from "@pos-platform/device-trust";
-import { DeviceEnrollmentService } from "./device-enrollment-service.js";
+import {
+  DeviceEnrollmentService,
+  type EnrollmentDecision,
+} from "./device-enrollment-service.js";
 
 export const DEVICE_ENROLLMENT_PATH = "/v1/device-enrollment";
 
 export type DeviceEnrollmentCentralTransport = typeof fetch;
+
+export type DeviceEnrollmentCentralOutcome = {
+  readonly decision: EnrollmentDecision;
+  readonly result: DeviceEnrollmentResult | null;
+};
 
 /**
  * Thin local → Central enrollment client.
@@ -29,10 +37,7 @@ export async function submitDeviceEnrollmentToCentral(input: {
   readonly signal?: AbortSignal;
   readonly requestId?: string;
   readonly correlationId?: string;
-}, transport: DeviceEnrollmentCentralTransport = fetch): Promise<{
-  readonly decision: "READY" | "ALREADY_ENROLLED" | "PENDING" | "ACTIVATION_REVOKED" | "ACTIVATION_EXPIRED" | "BINDING_MISMATCH";
-  readonly result: DeviceEnrollmentResult | null;
-}> {
+}, transport: DeviceEnrollmentCentralTransport = fetch): Promise<DeviceEnrollmentCentralOutcome> {
   const origin = validateCommercialHttpsOrigin(input.origin);
   if (!Number.isSafeInteger(input.timeoutMs) || input.timeoutMs <= 0) {
     throw new Error("DEVICE_ENROLLMENT_TIMEOUT_INVALID");

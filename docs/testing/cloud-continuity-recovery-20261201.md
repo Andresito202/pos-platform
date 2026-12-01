@@ -306,3 +306,28 @@ Audited existing Central + local-service surfaces (no rebuild of bridge / CashPa
 1. Local acceptance → `activation-status` receipts already probed in `license-local-acceptance-postgres-probe.ts` (postgres-033).
 2. Thin enrollment client landed: `apps/pos-local-service/src/security/device-enrollment-central.ts` (`submitDeviceEnrollmentToCentral`) — prepare → `POST /v1/device-enrollment` → complete; HTTPS origin fail-closed; **3/3** unit tests. Not yet mounted in productive `main` composition.
 3. Next after enrollment: Android native token → SSA/SAS via existing `android-business-native-central.ts` / `commercial-session-artifacts.ts`.
+
+
+## Bloque 4 — 2026-12-01 enrolamiento productivo + Android auth
+
+### Exact-head typecheck regression `@6bdda79a`
+
+- Root cause: `submitDeviceEnrollmentToCentral` return type omitted `ACTIVATION_SECRET_INVALID` from `EnrollmentDecision` → TS2322 on D-3 and Commercial ops affected typecheck.
+- Upload D-3 evidence failure was **secondary** (`if-no-files-found: error` after typecheck aborted before artifacts).
+- Fix: return `EnrollmentDecision` verbatim.
+
+### Productive enrollment caller
+
+- `enrollAndroidDeviceFromProvision` in `android-commercial-native-composition.ts` → `submitDeviceEnrollmentToCentral`.
+- Android host boot: when provision has `device_enrollment`, enroll before `createAndroidCentralServices`.
+- Host message `android.device.enroll` + Kotlin `LocalPosService.enrollDevice` for idempotent retry.
+- Unit: enrollment central 3/3 + composition fail-closed + service 5/5 + Android native refresh/SSA 1/1.
+
+### Android SSA/SAS (already productive)
+
+- `android.business.token_exchange` → `exchangeToken` → `/v1/business-session/assertions` + `/authorization` → `AndroidBusinessSessionActivation.activate`.
+- Refresh/revoke paths already wired on host.
+
+### Receipts / FULFILLED
+
+- Unchanged: postgres-033 `license-local-acceptance-postgres-probe` remains the PG+HTTPS evidence for ISSUED → accept → receipts; Portal #10 polls activation-status and refuses premature FULFILLED.
