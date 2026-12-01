@@ -34,7 +34,7 @@ describe("SCM transport failure-safe stop",()=>{
  it("continues cleanup and preserves the first error if a socket also fails to close",async()=>{
   const x=fixture(),first=Error("NATIVE_STOP_FAILED"),cache=Buffer.alloc(32,9),close=vi.fn();
   vi.mocked(x.adapter.stop).mockImplementation(()=>{throw first;});await x.t.start(vi.fn());
-  x.state.cache={secret:cache};x.state.sockets.add({destroy:()=>{throw Error("SOCKET_CLOSE_FAILED");}} as unknown as Socket);x.state.bound.set("owned",{close});
+  x.state.cache={leaseId:"stop-fixture-lease",capsule:{fixture:true},secret:cache};x.state.sockets.add({destroy:()=>{throw Error("SOCKET_CLOSE_FAILED");}} as unknown as Socket);x.state.bound.set("owned",{close});
   try{await expect(x.t.stop()).rejects.toBe(first);expect(close).toHaveBeenCalledOnce();expect(cache.every(v=>v===0)).toBe(true);expect(x.state.master.every(v=>v===0)).toBe(true);}
   finally{x.deliver();}
  });
