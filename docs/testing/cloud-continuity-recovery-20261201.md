@@ -214,8 +214,6 @@ Separado por criterio:
 - No se usó `continue-on-error` para ocultar certificación.
 - No se fusionó a `main`.
 - No se publicaron secretos ni evidencias DPAPI.
-<<<<<<< HEAD
-=======
 
 
 ## Bloque 2 — 2026-12-01 (cloud continuation)
@@ -266,8 +264,6 @@ Separado por criterio:
 - Eliminar `.pnpmfile.cjs`.
 - `pnpm.neverBuiltDependencies: ["argon2"]` (prebuilds incluyen `win32-x64`).
 - Conservar overrides de auditoría (Commercial ops vulnerability gate intacto).
-
->>>>>>> f909bafb (docs: record Bloque 3 shared Windows argon2 install root cause)
 
 ### Exact-head observation after neverBuiltDependencies
 
