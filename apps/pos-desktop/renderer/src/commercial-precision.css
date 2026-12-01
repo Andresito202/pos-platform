@@ -330,3 +330,149 @@ legend { padding: 0 6px; font-weight: 600; }
 .pos-payment-methods > button { min-width:0; min-height:64px; padding:.5rem .25rem; font-size:.8rem; }
 .pos-payment-methods .pos-payment-method-icon { width:24px; height:24px; object-fit:contain; }
 @media(max-width:520px) { .pos-payment-methods { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
+/* CashPaymentDialog — recovered modal cash counter */
+.pos-cash-dialog-root {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: clamp(12px, 3vw, 28px);
+}
+.pos-cash-dialog-backdrop {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: rgb(17 28 39 / 48%);
+  cursor: pointer;
+}
+.pos-cash-dialog {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+  width: min(720px, 100%);
+  max-height: min(92vh, 920px);
+  overflow: hidden;
+  border: 1px solid var(--camacho-border);
+  border-radius: 14px;
+  background: var(--camacho-card, #fff);
+  box-shadow: 0 18px 48px rgb(17 28 39 / 22%);
+}
+.pos-cash-dialog-header,
+.pos-cash-dialog-totals,
+.pos-cash-dialog-tabs,
+.pos-cash-dialog-footer {
+  padding: 14px 16px;
+}
+.pos-cash-dialog-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: start;
+  border-bottom: 1px solid var(--camacho-border);
+}
+.pos-cash-dialog-header h2 {
+  margin: 0 0 4px;
+  font-size: 20px;
+}
+.pos-cash-dialog-header p {
+  margin: 0;
+  color: var(--camacho-muted);
+  font-size: 12px;
+  line-height: 1.45;
+  max-width: 46ch;
+}
+.pos-screen .pos-cash-dialog-close,
+.pos-screen .pos-cash-dialog-actions button:not(.pos-primary-action) {
+  min-height: 40px;
+}
+.pos-cash-dialog-totals {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+  background: #f6f8f9;
+  border-bottom: 1px solid var(--camacho-border);
+}
+.pos-cash-dialog-totals > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: baseline;
+}
+.pos-cash-dialog-totals span {
+  color: var(--camacho-muted);
+  font-size: 12px;
+}
+.pos-cash-dialog-totals strong {
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.pos-cash-dialog-totals [data-testid="cash-change-estimate"] {
+  grid-column: 1 / -1;
+  padding-top: 8px;
+  border-top: 1px solid var(--camacho-border);
+}
+.pos-cash-dialog-totals [data-testid="cash-change-estimate"][data-coverage="change"] strong {
+  color: var(--camacho-green);
+}
+.pos-cash-dialog-totals [data-testid="cash-change-estimate"][data-coverage="shortage"] strong {
+  color: #8a1f1a;
+}
+.pos-cash-dialog-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--camacho-border);
+}
+.pos-screen .pos-cash-dialog-tabs button {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--camacho-muted);
+  white-space: nowrap;
+}
+.pos-screen .pos-cash-dialog-tabs button[aria-selected="true"] {
+  border-bottom-color: var(--camacho-green);
+  color: var(--camacho-blue-text);
+  font-weight: 700;
+}
+.pos-cash-dialog-body {
+  min-height: 0;
+  overflow: auto;
+  padding: 14px 16px 18px;
+  -webkit-overflow-scrolling: touch;
+}
+.pos-cash-dialog-body > [role="tabpanel"] > p {
+  margin: 0 0 12px;
+  color: var(--camacho-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.pos-cash-dialog-footer {
+  border-top: 1px solid var(--camacho-border);
+  background: var(--camacho-surface, #f7fafb);
+}
+.pos-cash-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: 10px;
+  margin-top: 10px;
+}
+.pos-cash-dialog-actions .pos-primary-action {
+  width: auto;
+  min-width: min(280px, 100%);
+}
+@media (max-width: 700px) {
+  .pos-cash-dialog-totals { grid-template-columns: minmax(0, 1fr); }
+  .pos-cash-dialog-actions { flex-direction: column-reverse; }
+  .pos-cash-dialog-actions .pos-primary-action,
+  .pos-cash-dialog-actions button { width: 100%; }
+}

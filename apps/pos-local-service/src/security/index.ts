@@ -13,5 +13,6 @@ export * from "./local-security-component.js";
 export * from "./insecure-derived-key-provider.js";
 export * from "./master-snapshot-verifier.js";
 export * from "./device-enrollment-service.js";
+export * from "./device-enrollment-central.js";
 export * from "./device-trust-credential-store.js";
 export * from "@pos-platform/device-trust";

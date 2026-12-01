@@ -272,10 +272,14 @@ const businessHandler = await (async () => {
 
 const commercialBridgeHandler = (() => {
   const bridgeKey = process.env.COMMERCIAL_BRIDGE_KEY?.trim() ?? "";
+  const bridgeKeyPrevious = process.env.COMMERCIAL_BRIDGE_KEY_PREVIOUS?.trim() ?? "";
   const trialWebhookKey = process.env.CENTRAL_TRIAL_WEBHOOK_KEY?.trim() ?? "";
   if (!bridgeKey || !trialWebhookKey) return null;
   if (bridgeKey.length < 32 || trialWebhookKey.length < 32) {
     throw new Error("COMMERCIAL_BRIDGE_KEYS_TOO_SHORT");
+  }
+  if (bridgeKeyPrevious.length > 0 && bridgeKeyPrevious.length < 32) {
+    throw new Error("COMMERCIAL_BRIDGE_KEY_PREVIOUS_TOO_SHORT");
   }
   // Production/main TLS listener always uses PostgreSQL — never process-local memory.
   const recoverPaidOrders = deployment?.environment === "PREPRODUCTION" &&
@@ -284,6 +288,7 @@ const commercialBridgeHandler = (() => {
   const issuer = new PostgresCommercialLicenseIssuer(pool);
   const bridge = new CommercialPortalBridgeService(store, {
     bridgeKey,
+    ...(bridgeKeyPrevious.length >= 32 ? { bridgeKeyPrevious } : {}),
     trialWebhookKey,
     licenseIssuer: issuer,
     recoverBoundProvisioning: recoverPaidOrders,
