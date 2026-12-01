@@ -249,7 +249,10 @@ test("un cajero vende de verdad: Electron real → canal real → servicio real"
     }).observe(document.body, { childList: true, subtree: true });
   });
 
+  // Efectivo abre el diálogo; sólo Confirmar registra el pago (SalePanel).
   await page.getByTestId("charge-cash-button").click();
+  await expect(page.getByTestId("cash-payment-dialog")).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId("confirm-cash-payment-button").click();
 
   // 4 · La venta queda cobrada. Éste es el estado que gobierna el cha-ching:
   //     `sale-completed` sólo se pinta cuando `sale_completed === true`.
@@ -394,6 +397,8 @@ test("un cajero vende de verdad: Electron real → canal real → servicio real"
   await expect(page.getByTestId("sale-id")).toHaveText(pendingSale);
 
   await page.getByTestId("charge-cash-button").click();
+  await expect(page.getByTestId("cash-payment-dialog")).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId("confirm-cash-payment-button").click();
   await expect(page.getByTestId("sale-completed")).toBeVisible({ timeout: 15_000 });
   await page.getByTestId("reset-button").click();
   await expect(page.getByTestId("sale-created")).toHaveCount(0);
@@ -662,6 +667,8 @@ test("la emisión fiscal se dispara desde la pantalla y dice la verdad sobre por
   await page.getByTestId("create-sale-button").click();
   await expect(page.getByTestId("sale-created")).toBeVisible({ timeout: 15_000 });
   await page.getByTestId("charge-cash-button").click();
+  await expect(page.getByTestId("cash-payment-dialog")).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId("confirm-cash-payment-button").click();
   await expect(page.getByTestId("sale-completed")).toBeVisible({ timeout: 15_000 });
 
   const saleId = (await page.getByTestId("sale-id").textContent())?.trim() ?? "";
