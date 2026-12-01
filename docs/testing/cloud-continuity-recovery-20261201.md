@@ -103,7 +103,7 @@ Separado por criterio:
 |---|---|
 | CI PR #163 roto por pre-seal antes de `listen` | Fixes `3afbbc38` + `ac165429`: seal tras bind; fixtures tipadas. Tests locales stop/fail-closed **5/5 PASS**. |
 | Typecheck PR #163 (`cache` incompleto) | `ac165429` completa `leaseId`/`capsule` al sobrescribir cache. |
-| Bridge Central sin header en comercial `main` | `camacho-pos-comercial` branch `cursor/commercial-bridge-key-46dc` — 4 unit tests PASS. |
+| Bridge Central sin header en comercial `main` | PR [#9](https://github.com/Andresito202/camacho-pos-comercial/pull/9) `@734ef7b` — 4 unit tests PASS; CI `Commercial API invariants` **SUCCESS** (run `46755543635`). |
 | Acceso R/W ambos repos + clone comercial | Verificado. |
 | Continuidad documental fuera del PC | Este archivo + PR #164. |
 
