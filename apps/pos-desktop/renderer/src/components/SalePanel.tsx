@@ -1,9 +1,10 @@
 import { CanonicalPermission } from "@pos-platform/contracts";
 import { ProductAvatar } from "./ProductAvatar.js";
+import { CashPaymentDialog } from "./CashPaymentDialog.js";
 import { useCustomerDirectory } from "../hooks/useCustomerDirectory.js";
 import { useEffect, useState } from "react";
 import { presentCatalogAvailability } from "../catalog-availability-display.js";
-import { formatCopMicros, formatCopPesos, formatScale6Display, parseCopMicros, remainingPayableScale6 } from "../money-display.js";
+import { formatCopMicros, formatScale6Display, parseCopMicros, remainingPayableScale6 } from "../money-display.js";
 import { toScale6 } from "../scale6.js";
 import { useCommercialSale } from "../hooks/useCommercialSale.js";
 
@@ -14,24 +15,10 @@ import { useCommercialSale } from "../hooks/useCommercialSale.js";
  * Funcional antes que bonita. Lo que no puede fallar es la semántica: el total
  * mostrado es el que emitió el servicio, y la confirmación sonora la decide
  * `shouldPlayChime`, no esta vista.
+ *
+ * El contador de billetes/monedas vive en `CashPaymentDialog`: Efectivo sólo
+ * abre el diálogo; cerrarlo no registra pago.
  */
-const calculatorKeys = ["1","2","3","4","5","6","7","8","9","0","00","Borrar"] as const;
-
-// Denomination selection only records what the cashier counted locally.
-// The authoritative amount and change are still calculated by the payments service.
-const cashDenominations = [
-  { value: 2000, kind: "billetes", label: "Billete de $2.000" },
-  { value: 5000, kind: "billetes", label: "Billete de $5.000" },
-  { value: 10000, kind: "billetes", label: "Billete de $10.000" },
-  { value: 20000, kind: "billetes", label: "Billete de $20.000" },
-  { value: 50000, kind: "billetes", label: "Billete de $50.000" },
-  { value: 100000, kind: "billetes", label: "Billete de $100.000" },
-  { value: 50, kind: "monedas", label: "Moneda de $50" },
-  { value: 100, kind: "monedas", label: "Moneda de $100" },
-  { value: 200, kind: "monedas", label: "Moneda de $200" },
-  { value: 500, kind: "monedas", label: "Moneda de $500" },
-  { value: 1000, kind: "monedas", label: "Moneda de $1.000" },
-] as const;
 
 export function SalePanel({ permissions }: { permissions?: ReadonlySet<string> } = {}): React.JSX.Element {
   const canReadCatalog = permissions?.has(CanonicalPermission.CATALOG_PRODUCT_READ) === true;
@@ -53,15 +40,14 @@ export function SalePanel({ permissions }: { permissions?: ReadonlySet<string> }
   const [barcode, setBarcode] = useState("");
   const [quantity, setQuantity] = useState("1.000000");
   const [counted, setCounted] = useState("");
-  const [manualTendered, setManualTendered] = useState("");
-  const [denominationCounts, setDenominationCounts] = useState<Record<number, number>>({});
-  const [showDenominations, setShowDenominations] = useState(false);
+  const [cashDialogOpen, setCashDialogOpen] = useState(false);
   const [paymentAmount, setPaymentAmount] = useState("");
   const [transferAmount, setTransferAmount] = useState("");
   const [transferProvider, setTransferProvider] = useState("");
   const [transferReference, setTransferReference] = useState("");
   const transferCompleted = sale.transferReceiptAmount !== null || sale.transferConfirmation?.sale_completed === true;
   const completed = sale.payment?.sale_completed === true || transferCompleted || sale.factusPayConfirmation?.sale_completed === true;
+  const canRegisterCash = permissions === undefined || permissions.has(CanonicalPermission.PAYMENTS_PAYMENT_REGISTER);
   const confirmedCoverage = [sale.payment?.confirmed_coverage, sale.transferCoverage, sale.factusPayConfirmation?.confirmed_coverage]
     .reduce<string | null>((max, value) => {
       if (value == null) return max;
@@ -82,25 +68,10 @@ export function SalePanel({ permissions }: { permissions?: ReadonlySet<string> }
     if (confirmedCoverage !== null && remainingAmount !== null && !completed) setPaymentAmount(remainingAmount);
   }, [confirmedCoverage, remainingAmount, completed]);
   useEffect(() => {
-    if (sale.payment !== null) { setManualTendered(""); setDenominationCounts({}); }
-  }, [sale.payment]);
-  const selectedDenominationTotal = cashDenominations.reduce((total, denomination) =>
-    total + BigInt(denomination.value) * BigInt(denominationCounts[denomination.value] ?? 0), 0n);
-  const receivedTotal = BigInt(manualTendered || "0") + selectedDenominationTotal;
-  const tendered = manualTendered !== "" || selectedDenominationTotal > 0n ? receivedTotal.toString() : "";
+    if (sale.payment !== null || completed) setCashDialogOpen(false);
+  }, [sale.payment, completed]);
   const previewSource = paymentAmount.trim() !== "" ? (toScale6(paymentAmount) ?? paymentAmount) : (remainingAmount ?? sale.sale?.payableAmount ?? "");
   const previewPayable = parseCopMicros(previewSource);
-  const previewDelta = receivedTotal > 0n && previewPayable !== null ? receivedTotal * 1_000_000n - previewPayable : null;
-  const appendTendered = (key: string): void => {
-    if (key === "Borrar") { setManualTendered(""); setDenominationCounts({}); return; }
-    setManualTendered(current => {
-      const value = `${current}${key}`.replace(/^0+(?=\d)/, "");
-      return value.length <= 12 ? value : current;
-    });
-  };
-  const changeDenominationCount = (value: number, direction: 1 | -1): void => {
-    setDenominationCounts(counts => ({ ...counts, [value]: Math.max(0, Math.min(99, (counts[value] ?? 0) + direction)) }));
-  };
 
   return (
     <section data-testid="sale-panel">
@@ -451,81 +422,14 @@ export function SalePanel({ permissions }: { permissions?: ReadonlySet<string> }
             <p className="pos-payment-sale-id">Venta <span data-testid="sale-id">{sale.sale.saleId}</span></p>
           </div>
           <label>Importe de este pago en efectivo<input data-testid="payment-amount-input" aria-label="Importe de este pago en efectivo" value={paymentAmount} placeholder={remainingAmount ?? sale.sale.payableAmount} onChange={event => setPaymentAmount(event.target.value)} disabled={sale.busy || completed} inputMode="decimal" /></label>
-              <div className="pos-cash-calculator" aria-label="Contador de efectivo recibido">
-                <label>Efectivo recibido (COP)<input aria-label="Efectivo recibido (COP)" inputMode="numeric" value={manualTendered}
-                  onChange={event=>{const value=event.target.value; if (/^\d{0,12}$/.test(value)) setManualTendered(value.replace(/^0+(?=\d)/, ""));}}
-                  disabled={sale.busy || completed} placeholder="0" /></label>
-                <strong data-testid="tendered-display">{formatCopPesos(receivedTotal)}</strong>
-                <button type="button" aria-expanded={showDenominations} aria-controls="pos-denominations"
-                  onClick={()=>setShowDenominations(open=>!open)}>{showDenominations ? "Ocultar billetes y monedas" : "Ver billetes y monedas"}</button>
-                <div id="pos-denominations" hidden={!showDenominations}>
-                <p>El conteo de billetes se suma al importe ingresado manualmente.</p>
-                {(["billetes", "monedas"] as const).map((kind) => (
-                  <div className="pos-denomination-section" key={kind}>
-                    <h4>{kind === "billetes" ? "Billetes" : "Monedas"}</h4>
-                    <div className="pos-denomination-grid" data-testid={`denominations-${kind}`}>
-                      {cashDenominations.filter((item) => item.kind === kind).map((denomination) => (
-                        <div className="pos-denomination-item" key={denomination.value}>
-                          <button
-                            type="button"
-                            className="pos-denomination-add"
-                            data-testid={`denomination-add-${denomination.value}`}
-                            aria-label={`Añadir ${denomination.label.toLowerCase()}`}
-                            onClick={() => changeDenominationCount(denomination.value, 1)}
-                            disabled={sale.busy || completed || (denominationCounts[denomination.value] ?? 0) >= 99}
-                          >
-                            <img
-                              src={`./payment-denominations/${kind}/${kind === "billetes" ? "billete" : "moneda"}_${denomination.value}_cop.png`}
-                              alt=""
-                              aria-hidden="true"
-                              onError={(event) => { event.currentTarget.hidden = true; }}
-                            />
-                            <span>{formatCopPesos(BigInt(denomination.value))}</span>
-                          </button>
-                          <div className="pos-denomination-quantity">
-                            <span data-testid={`denomination-count-${denomination.value}`}>× {denominationCounts[denomination.value] ?? 0}</span>
-                            <button type="button" aria-label={`Quitar ${denomination.label.toLowerCase()}`}
-                              data-testid={`denomination-remove-${denomination.value}`}
-                              onClick={() => changeDenominationCount(denomination.value, -1)}
-                              disabled={sale.busy || completed || (denominationCounts[denomination.value] ?? 0) === 0}>−</button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-                </div>
-                <details className="pos-cash-keypad"><summary>Teclado numérico</summary>
-                <p className="pos-cash-keypad-label">Importe adicional o ingreso manual (COP)</p>
-                <div className="pos-calculator-grid">
-                  {calculatorKeys.map((key) => (
-                    <button key={key} type="button" onClick={() => { appendTendered(key); }}
-                      disabled={sale.busy || completed}>{key}</button>
-                  ))}
-                </div>
-                </details>
-                <div className="pos-cash-summary">
-                  <div><span>Dinero recibido</span><strong>{formatCopPesos(receivedTotal)}</strong></div>
-                  <div><span>A cobrar en este pago</span><strong>{previewPayable !== null ? formatCopMicros(previewPayable) : "No disponible"}</strong></div>
-                  {previewDelta !== null && !completed && (
-                    <div
-                      data-testid="cash-change-estimate"
-                      role="status"
-                      data-coverage={previewDelta >= 0n ? "change" : "shortage"}
-                    >
-                      <span>{previewDelta >= 0n ? "Cambio estimado" : "Falta para cubrir"}</span>
-                      <strong>{formatCopMicros(previewDelta >= 0n ? previewDelta : -previewDelta)}</strong>
-                    </div>
-                  )}
-                </div>
-              </div>
+          <p className="pos-payment-note">Efectivo abre el contador de billetes y monedas. Cerrar ese diálogo no cobra; sólo Confirmar registra el pago.</p>
           <div className="pos-payment-actions" role="group" aria-label="Métodos de cobro">
             <button className="pos-primary-action" type="button"
               data-testid="charge-cash-button"
-              onClick={() => { void sale.chargeCash(tendered || undefined, paymentAmount || undefined); }}
-              disabled={sale.busy || completed || (confirmedCoverage !== null && !paymentAmount.trim())}
+              onClick={() => { setCashDialogOpen(true); }}
+              disabled={sale.busy || completed || !canRegisterCash || (confirmedCoverage !== null && !paymentAmount.trim())}
             >
-              Confirmar cobro en efectivo
+              Efectivo
             </button>
             {canReportTransfer && <fieldset className="pos-transfer-report" disabled={transferInputsLocked}>
               <legend>Reporte manual de transferencia</legend>
@@ -577,6 +481,19 @@ export function SalePanel({ permissions }: { permissions?: ReadonlySet<string> }
           </div>
         </div>
       )}
+
+      <CashPaymentDialog
+        open={cashDialogOpen && sale.sale !== null && !completed}
+        busy={sale.busy}
+        canRegister={canRegisterCash}
+        payableAmountLabel={formatScale6Display(sale.sale?.payableAmount ?? "0.000000")}
+        previewPayable={previewPayable}
+        onClose={() => { setCashDialogOpen(false); }}
+        onConfirm={(tendered) => {
+          // Rejected charges keep the dialog open so the cashier can adjust tender.
+          void sale.chargeCash(tendered || undefined, paymentAmount || undefined);
+        }}
+      />
 
       </section>
       </div>
@@ -727,7 +644,7 @@ export function SalePanel({ permissions }: { permissions?: ReadonlySet<string> }
           )}
         </div>
       )}
-      <button data-testid="reset-button" onClick={() => { if (!sale.reset()) return; setManualTendered(""); setDenominationCounts({}); setPaymentAmount(""); setShowDenominations(false); }} disabled={sale.busy}>
+      <button data-testid="reset-button" onClick={() => { if (!sale.reset()) return; setCashDialogOpen(false); setPaymentAmount(""); }} disabled={sale.busy}>
         Nueva venta
       </button>
     </section>

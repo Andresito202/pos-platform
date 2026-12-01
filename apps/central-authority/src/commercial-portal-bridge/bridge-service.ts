@@ -163,6 +163,11 @@ export class MemoryCommercialPortalBridgeStore implements CommercialPortalBridge
 
 export type CommercialPortalBridgeConfig = {
   bridgeKey: string;
+  /**
+   * Optional previous key accepted during rotation. Deploy Central with previous
+   * still valid, then cut over Portal to the new key, then drop previous.
+   */
+  bridgeKeyPrevious?: string;
   trialWebhookKey: string;
   fetchImpl?: typeof fetch;
   /** When set, trial/provisioning write real license rows. */
@@ -184,12 +189,21 @@ export class CommercialPortalBridgeService {
     private readonly config: CommercialPortalBridgeConfig,
   ) {
     if (config.bridgeKey.trim().length < 32) throw new Error("COMMERCIAL_BRIDGE_KEY_TOO_SHORT");
+    const previous = config.bridgeKeyPrevious?.trim() ?? "";
+    if (previous.length > 0 && previous.length < 32) {
+      throw new Error("COMMERCIAL_BRIDGE_KEY_PREVIOUS_TOO_SHORT");
+    }
     if (config.trialWebhookKey.trim().length < 32) throw new Error("COMMERCIAL_TRIAL_WEBHOOK_KEY_TOO_SHORT");
     this.fetchImpl = config.fetchImpl ?? fetch;
   }
 
   assertBridgeKey(headerValue: string | undefined): void {
-    if (!headerValue || !safeEqual(headerValue, this.config.bridgeKey)) {
+    const previous = this.config.bridgeKeyPrevious?.trim() ?? "";
+    const accepted =
+      !!headerValue &&
+      (safeEqual(headerValue, this.config.bridgeKey) ||
+        (previous.length >= 32 && safeEqual(headerValue, previous)));
+    if (!accepted) {
       throw Object.assign(new Error("COMMERCIAL_BRIDGE_FORBIDDEN"), { status: 403 });
     }
   }
