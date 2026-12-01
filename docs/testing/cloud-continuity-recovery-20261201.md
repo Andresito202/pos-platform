@@ -1,0 +1,206 @@
+# Continuidad cloud — recuperación, diagnóstico y bloqueos (2026-12-01)
+
+| Campo | Valor |
+|---|---|
+| Fecha UTC | 2026-12-01 |
+| Agente | `bc-7e2f8685-3526-4e66-b983-ff37c6c146dc` |
+| pos-platform `main` HEAD verificado | `dc00e43ad2ddc9a9e90b2823e972c70b0afde4a5` |
+| camacho-pos-comercial `main` HEAD verificado | `99157cf1f5317f62a5b15ffcdedb8fc1bd3e397f` |
+| Acceso GitHub pos-platform | admin / push / pull — verificado |
+| Acceso GitHub camacho-pos-comercial | admin / push / pull — verificado |
+| Entorno este agente | Cursor Cloud Linux; Docker **ausente**; sin host Windows; sin Hyper-V |
+| Merge a `main` | **NO** |
+| Producción / DNS / VPS | **NO** |
+
+Este informe no sustituye `docs/governance/tablero-materializacion.md` ni acredita peldaños superiores a la evidencia citada. Donde `docs/product/backlog.md` dice `ABSENT` para Electron/Local Service/Nest y el árbol de `main` ya contiene `apps/*`, **manda el código**.
+
+## A. HEAD reales
+
+### pos-platform
+
+- `main`: `dc00e43a` — merge PR #161 (`Bind paid commercial orders to POS license activation`).
+- CI post-merge exact-head observado: TARGET foundation, Main push governance, Central Sync gate, Windows local runtime, CodeQL, secret-scan — `success` (run `46143306602` y vecinos); FACTUS sandbox exceptional — `skipped`.
+- Ramas remotas: 85+. Línea de laboratorio SCM abierta: `cursor/scm-lab-certification-local04-0dad` (PR #163).
+- PRs abiertos relevantes: #163 (SCM LOCAL-04), #162 (quality draft), #136 (Android), #127 (SCM Central draft), más PRs históricos draft hacia bases no-`main`.
+
+### camacho-pos-comercial
+
+- `main`: `99157cf1` — merge PR #7 (`Keep commercial orders pending after Central delivery`).
+- CI `commercial-api` en ese HEAD: `success` (run `46102736745`).
+- PRs abiertos: #1 foundation, #3/#4/#5/#6 drafts, #8 quality draft, #2 superseded.
+
+## B. Salud operativa (síntesis)
+
+| Área | Implementación en `main` | Integración | Pruebas | Certificación comercial | Viabilidad cloud |
+|---|---|---|---|---|---|
+| Monorepo / Nx / contratos | IMPLEMENTADO | YES | CI main PASS | N/A | YES |
+| Central Authority (Nest) | IMPLEMENTADO (`apps/central-authority`) | PARTIAL (sin staging HTTPS vivo aquí) | unit/CI | NO | PARTIAL (falta PG+secrets) |
+| PostgreSQL + migrations | IMPLEMENTADO (001/002/003+comerciales) | CI PASS; prod/staging NO | CI PASS | NO deploy | PARTIAL (Docker ausente en este VM) |
+| POS Electron | IMPLEMENTADO | PARTIAL (IPC/servicio) | CI/unit | NO | PARTIAL (GUI/Windows) |
+| POS Local Service / SCM | IMPLEMENTADO + gate comercial activo | PARTIAL lab | CI unit PASS; Windows lab pendiente | BLOQUEADO `SCM_COMMERCIAL_CHANNEL_IDENTITY_INTEROP_NOT_PROVEN` | PARTIAL (GA Windows feasibility ≠ certificación) |
+| Android | IMPLEMENTADO (`apps/pos-android`); APK unsigned en Actions | PARTIAL (PR #136 abierta) | build CI | NO login certificado | PARTIAL |
+| Portal comercial | IMPLEMENTADO en repo hermano `main` mínimo + PRs | PARTIAL (bridge/provision) | API CI PASS | NO | YES para API/unit |
+| Licencias / capacidad / DeviceProof | IMPLEMENTADO en código Central/local | PARTIAL | unit | NO E2E comercial | PARTIAL |
+| Outbox/Inbox / ventas offline | IMPLEMENTADO | PARTIAL sync | Central Sync gate CI PASS | NO E2E multi-caja | PARTIAL |
+| FACTUS / e-invoicing | Adapter + rutas; sandbox gated | PARTIAL | unit; sandbox CI skipped sin secrets | NO productivo | C (credenciales) |
+| Nequi/Bre-B | Código/QR phase PRs | PARTIAL / draft | parcial | NO | PARTIAL |
+| Observabilidad / PITR docs | Código/docs | PARTIAL | parcial | NO | PARTIAL |
+| Instaladores NSIS / APK | Scripts + gates | PARTIAL | NSIS gates CI; APK artifact | NO firma comercial | PARTIAL |
+| CI/CD | 30 workflows pos-platform; 5 comercial | YES | main verde; PR #163 inestable hasta fix | N/A | YES |
+
+## C. Trabajo anterior recuperado
+
+### Cursor Cloud Agents (este entorno)
+
+| Agente | Estado | Rama | Recuperación |
+|---|---|---|---|
+| Integración SCM diagnóstico (`bc-315b5a8d…`) | ERROR | `feat/commercial-platform-foundation` | transcript + events recuperados |
+| Repositorio del pos (`bc-fdc0772e…`) | ERROR | `cursor/wave7-factus-1766` | transcript recuperado |
+| Cobro efectivo rediseño (`bc-6baa27a8…`) | IDLE | (sin rama) | transcript recuperado |
+| Permisos de repositorio (`bc-a6f4296b…`) | IDLE | `cursor/commercial-design-review-0d11` | transcript recuperado |
+| SCM lab LOCAL-04 (`bc-924e4a21…`) | no accesible desde este entorno | PR #163 | **NO VERIFICADO** (transcript no disponible) |
+
+### GitHub
+
+- PR #163 y workflows/artefactos asociados: **DISPONIBLE EN GITHUB**.
+- APK `camacho-pos-android-unsigned` (p. ej. run `46538374341`): **DISPONIBLE EN GITHUB**.
+- Evidencia documental SCM G1/G2 JSON: `docs/testing/evidence/windows-scm-g1-g2-2026-10-29.json`.
+- Scripts versionados: `install-camacho-local-service.ps1`, `scm-provision-preflight.mjs`.
+
+## D. Información exclusivamente local / no verificada
+
+| Recurso | Clasificación |
+|---|---|
+| `install-camacho-local-service.ps1` | **DISPONIBLE EN GITHUB** (`apps/pos-desktop/packaging/…`) |
+| `scm-provision-preflight.mjs` | **DISPONIBLE EN GITHUB** (`tools/operators/…`) |
+| `pos-local-service-win32-x64-scm-candidate.tar.gz` | **EXCLUSIVAMENTE LOCAL** / **NO VERIFICADO** en GitHub ni Actions artifacts |
+| `shutdown-vm-final.json` | **EXCLUSIVAMENTE LOCAL** / **NO VERIFICADO** |
+| `jornada-cierre-elev.ps1` | **EXCLUSIVAMENTE LOCAL** / **NO VERIFICADO** |
+| Evidencias SCM/DPAPI/Named Pipes/DeviceProof de `E:\CamachoPosLab\…` | **EXCLUSIVAMENTE LOCAL** (rutas de laboratorio no presentes aquí) |
+| Working tree / dist Windows del PC | **EXCLUSIVAMENTE LOCAL** |
+| Hyper-V `CamachoPOS-SCM-Lab` estado | **NO VERIFICADO** (máquina local apagada) |
+
+No se declara recuperado ningún blob sin existencia verificada.
+
+## E. Avance verificable (no porcentajes)
+
+Separado por criterio:
+
+1. **Desarrollo**: amplio en `main` (POS local, desktop, central-authority, android, portal hermano).
+2. **Integración**: parcial; bridge/portal/ordenes pagadas recientes en main; SCM comercial y staging HTTPS no cerrados.
+3. **Pruebas**: CI de `main` verde en HEAD citado; gates unitarios SCM comerciales siguen lanzando `SCM_COMMERCIAL_CHANNEL_IDENTITY_INTEROP_NOT_PROVEN` (esperado).
+4. **Certificación comercial**: **NO**; LOCAL-01/02 reportados históricamente; LOCAL-03/04 condicionados; gate comercial intacto.
+
+## F. Bloqueos resueltos en esta ejecución
+
+| Ítem | Evidencia |
+|---|---|
+| CI PR #163 roto por pre-seal antes de `listen` | Fix `3afbbc38` en `cursor/scm-lab-certification-local04-0dad`: seal **después** de bind; fixtures stop/fail-closed con cache precalentada. Tests locales: 5/5 PASS. |
+| Acceso de lectura/escritura a ambos repos | Verificado vía API GitHub `permissions.push=true`. |
+| Clone + registro `camacho-pos-comercial` en el entorno cloud | Completado bajo `/agent/repos/camacho-pos-comercial`. |
+| Continuidad documental fuera del PC local | Este archivo versionado en rama de trabajo. |
+
+## G. Cambios implementados
+
+1. Fix CI SCM transport en PR #163 (`3afbbc38`).
+2. Este informe de continuidad cloud.
+3. (Sin merge a `main`.)
+
+## H. Commits y PRs
+
+- Fix: https://github.com/Andresito202/pos-platform/commit/3afbbc38
+- PR reutilizada: https://github.com/Andresito202/pos-platform/pull/163
+- PR continuidad: (abrir desde `cursor/cloud-continuity-recovery-46dc`)
+
+## I. CI asociado al HEAD correcto
+
+- `main@dc00e43a`: checks post-merge SUCCESS (salvo FACTUS sandbox skipped).
+- PR #163 head previo `0e7a85f0`: TARGET foundation **failure** (4 tests SCM). Head con fix `3afbbc38`: CI re-disparado; no declarar PASS hasta observación exact-head.
+
+## J. Pruebas en este entorno
+
+| Suite | Resultado observado |
+|---|---|
+| `windows-scm-stop` + `windows-scm-transport-failclosed` | **5 passed** |
+| SCM commercial gate / descriptor / host-identity | **24 passed**, 2 skipped |
+| PostgreSQL migrations locales | **OMITIDO** — Docker ausente en este VM |
+| Certificación Windows SCM / DPAPI / Named Pipes reales | **OMITIDO** — sin host Windows / Hyper-V |
+| E2E portal→POS comercial | **OMITIDO** — sin staging HTTPS + secrets + DeviceProof |
+| FACTUS sandbox real | **OMITIDO** — sin credenciales |
+
+## K. Artefactos
+
+- Documentales: este informe.
+- GitHub Actions existentes: APK unsigned, SBOM, CodeQL, gates; **no** tarball SCM candidate ni `shutdown-vm-final.json`.
+
+## L. Bloqueos externos restantes (clasificación)
+
+| Bloqueo | Clase | Estado en HEAD actual |
+|---|---|---|
+| `SCM_COMMERCIAL_CHANNEL_IDENTITY_INTEROP_NOT_PROVEN` | D (+B parcial en GA Windows) | **VIGENTE** en código (`assertWindowsScmCommercialCertification`, NSIS, preflight) |
+| LOCAL-04 certify Apply en VM | D | Pendiente máquina Windows disposable |
+| Central PG + origen HTTPS + provisiones GLOBAL/BUSINESS | B/C | Pendiente infraestructura/secrets |
+| DeviceProof / enrolamiento real | D/C | No E2E |
+| Renovación access/refresh + SSA/SAS productivo | B/C | Código parcial; no staging |
+| Medios de pago reales (Nequi/Bre-B/Factus Pay prod) | C | Mocks/sandbox no equivalen a integración |
+| Login Android certificado | D/C | Pendiente |
+| Integridad SALE_CREATED canónica en runtime productivo | B | Requiere caller-reachable real |
+
+### A — resolubles ya en cloud
+
+- Corregir CI de PRs (hecho en #163).
+- Typecheck/unit/contracts/domain/local-service tests Linux.
+- Documentar continuidad y matriz de bloqueos.
+- Compilar/publicar APK unsigned vía Actions.
+- Ejecutar workflows Windows **feasibility** (no certificación comercial).
+
+### B — cloud con infra adicional
+
+- Postgres efímero + Central + commercial-api staging HTTPS.
+- Emuladores Android / runners Windows con privilegios reales.
+- Gates Central Sync con persistencia observada fuera de CI stub.
+
+### C — credenciales externas
+
+- Factus sandbox/prod keys, bridge keys, WebAuthn GLOBAL, TLS comercial.
+
+### D — hardware / PC local
+
+- Hyper-V lab, DPAPI `NT SERVICE`, Named Pipes ACL reales, periféricos, evidencias `E:\…`.
+
+## M. Actividades que requieren encender el computador
+
+1. Reabrir Hyper-V `CamachoPOS-SCM-Lab` / `E:\CamachoPosLab\Windows\LOCAL-04\FINAL`.
+2. Recuperar tarball candidato, `shutdown-vm-final.json`, `jornada-cierre-elev.ps1` si existen en disco.
+3. Ejecutar `windows-scm-lab-certify.ps1 -Phase All -Apply` (procedimiento PR #163) sin habilitar comercial.
+4. Inspeccionar working tree/dist Windows no publicados.
+5. Periféricos reales (impresora, báscula, datáfono, teléfono).
+
+## N. Próximo bloque 100% cloud
+
+1. Confirmar CI exact-head verde de PR #163 tras `3afbbc38`.
+2. Mantener `commercial_ready=false`; no retirar el gate.
+3. En paralelo: levantar propuesta staging efímero (Central + PG + commercial-api) **sin** DNS productivo cuando existan secrets de laboratorio.
+4. Seguir PRs Android #136 y portal #1/#5 sólo con contratos ya versionados.
+
+## O. Dictámenes
+
+| Dictamen | Veredicto | Sustento |
+|---|---|---|
+| GO CLOUD DEVELOPMENT | **GO** | Ambos repos con push; `main` CI verde; fix CI publicado; unit SCM gate reproducible en Linux. |
+| GO STAGING | **NO-GO STAGING** | Sin Docker en este VM; sin origen HTTPS comercial; sin secrets GLOBAL/bridge/Factus de lab; sin PG Central provisionado aquí. |
+| GO COMERCIAL | **NO-GO COMERCIAL** | Gate SCM vigente; DeviceProof/enrolamiento/Windows service identity no certificados; sin E2E portal→POS; sin pagos productivos. |
+
+## Dependencias entre repositorios
+
+- `camacho-pos-comercial` emite pedidos/provisioning hacia Central (`CENTRAL_AUTHORITY_ORIGIN`, bridge keys).
+- `pos-platform` posee Central, licencias, capacidad, POS local/desktop/android.
+- Entorno Cursor actual: un environment con `pos-platform`; `camacho-pos-comercial` se opera vía clone/agentes coordinados (no multi-repo único en el mismo environment.json).
+
+## Controles respetados
+
+- No se debilitó `SCM_COMMERCIAL_CHANNEL_IDENTITY_INTEROP_NOT_PROVEN`.
+- No se sustituyó DPAPI.
+- No se usó `continue-on-error` para ocultar certificación.
+- No se fusionó a `main`.
+- No se publicaron secretos ni evidencias DPAPI.

@@ -6,6 +6,10 @@ Puesta en marcha desde main — 2026-11-22. PR #115 MERGED; main baa5fd8568ebc3d
 
 Bloqueos actuales: conexión autorizada a camacho_pos:5432 y respaldo verificable; origen HTTPS comercial y provisiones GLOBAL/BUSINESS/licencias; interoperabilidad SCM comercial no acreditada. El detalle operativo está en el informe de puesta en marcha del 2026-11-22. No reabrir las suites certificadas sin un delta que lo justifique.
 
+### Continuidad cloud — 2026-12-01
+
+Recuperación remota con el PC local apagado. HEADs verificados: pos-platform `main@dc00e43a`, camacho-pos-comercial `main@99157cf1`. Informe operativo: `docs/testing/cloud-continuity-recovery-20261201.md`. Dictámenes: GO CLOUD DEVELOPMENT; NO-GO STAGING; NO-GO COMERCIAL. El gate `SCM_COMMERCIAL_CHANNEL_IDENTITY_INTEROP_NOT_PROVEN` sigue vigente. PR #163 recibe fix CI de pre-seal SCM sin habilitar comercial.
+
 ## Continuación histórica autorizada — 2026-11-21
 
 Única línea de ejecución: `codex/business-cash-consolidation-20261120`; destino `main` mediante el flujo de gobernanza. El propietario autoriza confirmar, publicar y cerrar BUSINESS, cajas, licencias y su conexión al POS original. El bloque HTTP/panel cuenta con 45 pruebas focalizadas observadas, con dobles donde se indica en `docs/testing/business-cash-consolidation-20261121.md`. PostgreSQL real, licencias múltiples y distribución/arranque comercial conservan sus pendientes concretos; no están cerrados por estas pruebas. No se reabren certificaciones históricas ni se amplía el trabajo a sectores o hardware.
