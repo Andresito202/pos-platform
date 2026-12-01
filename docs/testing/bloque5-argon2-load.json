@@ -1,0 +1,18 @@
+{
+  "scope": "argon2id-only",
+  "concurrency": 10,
+  "iterations": 30,
+  "wallMs": 443,
+  "opsPerSec": 135.51,
+  "hash_ms": {
+    "p50": 51.3,
+    "p95": 68.8,
+    "p99": 70.8
+  },
+  "verify_ms": {
+    "p50": 85.8,
+    "p95": 108.4,
+    "p99": 110.5
+  },
+  "claim": "NOT_SALE_THROUGHPUT"
+}

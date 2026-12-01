@@ -23,6 +23,8 @@ import {
 import {
   androidSecurityDirectory,
   createAndroidCentralServices,
+  enrollAndroidDeviceFromProvision,
+  readAndroidCommercialProvision,
   type AndroidNativeCentralDeps,
 } from "./android-commercial-native-composition.js";
 import { SessionTrustKeyResolver } from "../security/session-trust-key-resolver.js";
@@ -35,7 +37,6 @@ import { AndroidBusinessSessionActivation, AndroidSessionCustody } from "./andro
 import { resolveAndroidAuthorizationTrust } from "./android-authorization-trust.js";
 import { AuthorizationSnapshotVerifier } from "../security/authorization-snapshot-verifier.js";
 import { TrustedClockGuard } from "../security/trusted-clock.js";
-import { readAndroidCommercialProvision } from "./android-commercial-native-composition.js";
 import { verifyAndroidEmbeddedRuntimeIntegrity } from "./android-runtime-integrity.js";
 
 export type AndroidHostStatus = {
@@ -236,6 +237,22 @@ export class AndroidCommercialHost {
           securityDirectory,
           now: this.now,
         };
+        // Productive enrollment before native Central composition (idempotent).
+        if (!this.resolveNativeCentral && this.config.android_commercial_provision_file) {
+          try {
+            const provision = readAndroidCommercialProvision(
+              this.config.android_commercial_provision_file,
+              this.config.central_base_url,
+            );
+            if (provision.device_enrollment) {
+              await enrollAndroidDeviceFromProvision(deps);
+              modules.push("device-enrollment");
+            }
+          } catch (error) {
+            const code = error instanceof Error ? error.message : "DEVICE_ENROLLMENT_FAILED";
+            process.stderr.write(`ANDROID_DEVICE_ENROLLMENT_${code}\n`);
+          }
+        }
         const services = this.resolveNativeCentral ? null : createAndroidCentralServices(deps);
         const client = this.resolveNativeCentral ? this.resolveNativeCentral(this.config, deps) : services?.client;
         this.closeCentralServices = services?.destroy;
@@ -371,6 +388,9 @@ export class AndroidCommercialHost {
       this.statusValue={...this.statusValue,commercial_access:"BUSINESS_READY"};
       return {status:"SUCCEEDED",result_code:"SESSION_RECOVERED",result:null};
     }
+    if (messageType === "android.device.enroll") {
+      return this.handleDeviceEnroll(wire);
+    }
     if (messageType === "android.business.native_request") {
       return this.handleNativeRequest(wire);
     }
@@ -409,6 +429,60 @@ export class AndroidCommercialHost {
       return this.denied(request, "BUSINESS_AUTHORITY_REQUIRED", "Se requiere autorización BUSINESS firmada.");
     }
     return this.handler.handle(request as never, this.connectionId);
+  }
+
+  private async handleDeviceEnroll(wire: {
+    protocol_version?: string;
+    request_id?: string;
+    correlation_id?: string | null;
+  }): Promise<unknown> {
+    if (!this.config || !this.database || !this.localSecurity || !this.provider) {
+      return this.denied(wire as IpcRequest, "DEVICE_NOT_PROVISIONED", "Este equipo aún no está aprovisionado.");
+    }
+    if (!this.config.central_base_url || !this.config.android_commercial_provision_file) {
+      return this.denied(wire as IpcRequest, "DEVICE_ENROLLMENT_NOT_PROVISIONED", "Falta el aprovisionamiento de enrolamiento.");
+    }
+    const deps: AndroidNativeCentralDeps = {
+      config: this.config,
+      database: this.database,
+      security: this.localSecurity,
+      keyProvider: this.provider,
+      securityDirectory: androidSecurityDirectory(this.config.data_directory),
+      now: this.now,
+    };
+    try {
+      const outcome = await enrollAndroidDeviceFromProvision(deps);
+      if (!this.nativeCentral && !this.resolveNativeCentral) {
+        const services = createAndroidCentralServices(deps);
+        this.closeCentralServices?.();
+        this.closeCentralServices = services?.destroy;
+        this.nativeCentral = services?.client;
+        if (this.nativeCentral && !this.statusValue.modules.includes("business-native-central")) {
+          this.statusValue = {
+            ...this.statusValue,
+            modules: [...this.statusValue.modules, "business-native-central"],
+            business_client_id: this.nativeCentral.clientId,
+          };
+        }
+      }
+      return {
+        protocol_version: wire.protocol_version ?? "1.0.0",
+        request_id: wire.request_id ?? randomUUID(),
+        correlation_id: wire.correlation_id ?? null,
+        operation_id: null,
+        status: "SUCCEEDED",
+        result_code: outcome.enrolled ? "DEVICE_ENROLLED" : outcome.decision,
+        result_schema_version: "1.0.0",
+        error: null,
+        server_time: this.now().toISOString(),
+        result: outcome,
+      };
+    } catch (error) {
+      const code = error instanceof Error && /^[A-Z0-9_]{8,80}$/.test(error.message)
+        ? error.message
+        : "DEVICE_ENROLLMENT_FAILED";
+      return this.denied(wire as IpcRequest, code, "El enrolamiento del dispositivo fue rechazado.");
+    }
   }
 
   private async handleNativeRequest(wire: {

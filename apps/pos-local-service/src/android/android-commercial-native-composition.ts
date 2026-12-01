@@ -3,6 +3,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import * as z from "zod";
 import {
+  DeviceEnrollmentActivationSchema,
   UuidSchema,
   validateCommercialHttpsOrigin,
   validateCommercialPosRegistration,
@@ -12,6 +13,8 @@ import { DeviceTrustVerifier } from "@pos-platform/device-trust";
 import type { LocalDatabaseComponent } from "../local-database-component.js";
 import type { ServiceConfig } from "../config.js";
 import { CommercialDeviceCredentialProvider } from "../security/commercial-device-credential.js";
+import { DeviceEnrollmentService } from "../security/device-enrollment-service.js";
+import { submitDeviceEnrollmentToCentral } from "../security/device-enrollment-central.js";
 import { DeviceTrustCredentialStore } from "../security/device-trust-credential-store.js";
 import { EncryptedFileSecretStore, type SecretStoreKeyProvider } from "../security/encrypted-secret-store.js";
 import { LocalSecurityComponent } from "../security/local-security-component.js";
@@ -49,6 +52,11 @@ export const AndroidCommercialProvisionSchema = z.strictObject({
   device_trust_operational_keys: z.array(z.unknown()).min(1).max(32),
   request_timeout_ms: ms,
   sync_origin: z.string().optional(),
+  /** One-shot Central enrollment activation + transport bearer file (absolute). */
+  device_enrollment: z.strictObject({
+    activation: DeviceEnrollmentActivationSchema,
+    transport_token_file: z.string().refine(isAbsolute),
+  }).optional(),
   license_activation: z.strictObject({
     activation_id: UuidSchema,
     register_id: UuidSchema,
@@ -103,13 +111,129 @@ export type AndroidNativeCentralDeps = {
   readonly now: () => Date;
 };
 
+function readEnrollmentTransportAuthorization(tokenFile: string): string {
+  if (!isAbsolute(tokenFile)) throw new Error("DEVICE_ENROLLMENT_TRANSPORT_TOKEN_FILE_REQUIRED");
+  const stat = lstatSync(tokenFile);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size < 32 || stat.size > 4096) {
+    throw new Error("DEVICE_ENROLLMENT_TRANSPORT_TOKEN_FILE_REJECTED");
+  }
+  const token = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(tokenFile)).trim();
+  if (token.length < 32 || token.includes("\n") || token.includes("\r")) {
+    throw new Error("DEVICE_ENROLLMENT_TRANSPORT_TOKEN_INVALID");
+  }
+  return token.startsWith("Bearer ") ? token : `Bearer ${token}`;
+}
+
+function buildDeviceTrustVerifier(
+  provision: AndroidCommercialProvision,
+  database: LocalDatabaseComponent["database"],
+  now: () => Date,
+): DeviceTrustVerifier {
+  const keys = new Map();
+  const root = createPublicKey(provision.device_trust_root_public_key_pem);
+  const verifier = new DeviceTrustVerifier(root, keys, {
+    now,
+    accept: (at) => new TrustedClockGuard(database).accept(at),
+  });
+  for (const raw of provision.device_trust_operational_keys) {
+    const checked = verifier.verifyOperationalKey(raw);
+    if (checked.decision !== "VALID" || !checked.value) {
+      throw new Error("ANDROID_COMMERCIAL_OPERATIONAL_KEY_REJECTED");
+    }
+    const k = checked.value;
+    if (keys.has(k.key_id)) throw new Error("ANDROID_COMMERCIAL_OPERATIONAL_KEY_DUPLICATE");
+    keys.set(k.key_id, {
+      key: createPublicKey(k.public_key_pem),
+      status: k.status,
+      validFrom: k.valid_from,
+    });
+  }
+  return verifier;
+}
+
+/**
+ * Productive enrollment caller: prepare → POST /v1/device-enrollment → complete.
+ * Idempotent when already enrolled. Fail-closed without HTTPS origin / binding.
+ */
+export async function enrollAndroidDeviceFromProvision(
+  deps: AndroidNativeCentralDeps,
+  transport: typeof fetch = fetch,
+): Promise<{ decision: string; enrolled: boolean }> {
+  const path = deps.config.android_commercial_provision_file;
+  const origin = deps.config.central_base_url;
+  if (!path || !origin) throw new Error("ANDROID_COMMERCIAL_PROVISION_REQUIRED");
+  if (deps.security.protection !== "OS_BOUND") throw new Error("ANDROID_COMMERCIAL_OS_BOUND_REQUIRED");
+  const provision = readAndroidCommercialProvision(path, origin);
+  validateCommercialHttpsOrigin(origin);
+  if (!provision.device_enrollment) throw new Error("DEVICE_ENROLLMENT_NOT_PROVISIONED");
+
+  const binding = {
+    tenantId: deps.config.tenant_id,
+    companyId: deps.config.company_id,
+    installationId: deps.config.installation_id,
+    deviceId: deps.config.device_id,
+  };
+  if (!deps.security.matchesDeviceBinding(binding)) throw new Error("DEVICE_ENROLLMENT_BINDING_MISMATCH");
+
+  const activation = provision.device_enrollment.activation;
+  if (
+    activation.tenant_id !== binding.tenantId
+    || activation.company_id !== binding.companyId
+    || activation.installation_id !== binding.installationId
+    || activation.device_id !== binding.deviceId
+  ) {
+    throw new Error("DEVICE_ENROLLMENT_BINDING_MISMATCH");
+  }
+
+  const credentialSecrets = new EncryptedFileSecretStore(
+    deps.securityDirectory,
+    deps.keyProvider,
+    `device-trust:${binding.installationId}:${binding.deviceId}`,
+  );
+  try {
+    const credentials = new DeviceTrustCredentialStore(credentialSecrets);
+    if (credentials.has()) return { decision: "ALREADY_ENROLLED", enrolled: true };
+
+    const enrollment = new DeviceEnrollmentService(
+      deps.database.database,
+      deps.security.identity,
+      binding,
+      deps.now,
+      credentials,
+    );
+    const verifier = buildDeviceTrustVerifier(provision, deps.database.database, deps.now);
+    const authorization = readEnrollmentTransportAuthorization(provision.device_enrollment.transport_token_file);
+    const outcome = await submitDeviceEnrollmentToCentral({
+      origin,
+      authorization,
+      activation,
+      enrollment,
+      verifier,
+      timeoutMs: provision.request_timeout_ms,
+    }, transport);
+    if (outcome.decision === "ALREADY_ENROLLED" || outcome.decision === "PENDING") {
+      return { decision: outcome.decision, enrolled: credentials.has() };
+    }
+    if (outcome.decision !== "READY" || outcome.result === null) {
+      throw new Error(`DEVICE_ENROLLMENT_${outcome.decision}`);
+    }
+    return { decision: "READY", enrolled: true };
+  } finally {
+    credentialSecrets.destroy();
+  }
+}
+
 /**
  * Compose DeviceProof + Central native client when Android commercial provision
  * and enrolled Device Trust are present. Returns null fail-closed otherwise —
  * never invents credentials or SSA.
+ *
+ * Call `enrollAndroidDeviceFromProvision` first when installer-owned
+ * `device_enrollment` is present and credentials are still missing.
  */
 export function createAndroidCentralServices(
   deps: AndroidNativeCentralDeps,
+  transport: typeof fetch = fetch,
 ): {
   client: AndroidBusinessNativeCentralClient;
   sync?: { origin: string; credentials: DeviceCredentialProvider };
@@ -148,29 +272,7 @@ export function createAndroidCentralServices(
       credentialSecrets.destroy();
       return null;
     }
-    const keys = new Map();
-    const root = createPublicKey(provision.device_trust_root_public_key_pem);
-    const verifier = new DeviceTrustVerifier(root, keys, {
-      now: deps.now,
-      accept: (at) => new TrustedClockGuard(deps.database.database).accept(at),
-    });
-    for (const raw of provision.device_trust_operational_keys) {
-      const checked = verifier.verifyOperationalKey(raw);
-      if (checked.decision !== "VALID" || !checked.value) {
-        credentialSecrets.destroy();
-        return null;
-      }
-      const k = checked.value;
-      if (keys.has(k.key_id)) {
-        credentialSecrets.destroy();
-        return null;
-      }
-      keys.set(k.key_id, {
-        key: createPublicKey(k.public_key_pem),
-        status: k.status,
-        validFrom: k.valid_from,
-      });
-    }
+    const verifier = buildDeviceTrustVerifier(provision, deps.database.database, deps.now);
     const provider = new CommercialDeviceCredentialProvider(
       deps.security,
       deps.database,
@@ -193,7 +295,7 @@ export function createAndroidCentralServices(
     const client = new AndroidBusinessNativeCentralClient(
       origin,
       provider,
-      fetch,
+      transport,
       provision.request_timeout_ms,
       { clientId: provision.registration.clientId, redirectUri: provision.registration.redirectUri, audience: provision.audience },
       acceptLicense,

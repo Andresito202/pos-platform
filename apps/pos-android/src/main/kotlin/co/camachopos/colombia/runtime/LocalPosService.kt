@@ -89,6 +89,7 @@ class LocalPosService : Service() {
             // Preserve the short timeout for local commercial operations.
             val timeoutMs = when (payload.optString("message_type")) {
                 "android.business.native_request", "android.business.token_exchange" -> 245_000L
+                "android.device.enroll" -> 65_000L
                 "android.business.recover" -> 185_000L
                 "android.business.logout" -> 65_000L
                 else -> 15_000L
@@ -162,6 +163,19 @@ class LocalPosService : Service() {
                     .put("request_id", java.util.UUID.randomUUID().toString())
                     .put("correlation_id", JSONObject.NULL)
                     .put("payload", material),
+                callback,
+            )
+        }
+
+        fun enrollDevice(callback: (JSONObject) -> Unit) {
+            check(Binder.getCallingUid() == AndroidProcess.myUid())
+            request(
+                JSONObject()
+                    .put("protocol_version", "1.0.0")
+                    .put("message_type", "android.device.enroll")
+                    .put("request_id", java.util.UUID.randomUUID().toString())
+                    .put("correlation_id", JSONObject.NULL)
+                    .put("payload", JSONObject()),
                 callback,
             )
         }

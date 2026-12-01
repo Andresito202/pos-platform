@@ -103,6 +103,15 @@ async function createSale(): Promise<void> {
   await screen.findByTestId("sale-created");
 }
 
+async function openCashDialog(): Promise<void> {
+  fireEvent.click(screen.getByTestId("charge-cash-button"));
+  await screen.findByTestId("cash-payment-dialog");
+}
+
+async function confirmCashPayment(): Promise<void> {
+  fireEvent.click(screen.getByTestId("confirm-cash-payment-button"));
+}
+
 const BASE_OVERRIDES = {
   "cash.shift.open": succeeded({ outcome: "OPENED", shift_id: SHIFT, version: 1 }),
   "catalog.item.find": FOUND_ITEM,
@@ -218,19 +227,20 @@ describe("SalePanel — vertical comercial", () => {
     }
   });
 
-  it("keeps denomination counting optional and preserves its amount when collapsed", async () => {
+  it("opens CashPaymentDialog without charging and keeps denomination totals across tabs", async () => {
     install(BASE_OVERRIDES);
     render(<SalePanel />);
     await openShift(); await addProduct(); await createSale();
-    const toggle = screen.getByRole("button", { name: "Ver billetes y monedas" });
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByRole("button", { name: "Añadir billete de $5.000" })).toBeNull();
-    fireEvent.click(toggle);
+    expect(screen.queryByTestId("cash-payment-dialog")).toBeNull();
+    await openCashDialog();
+    expect(screen.getByRole("dialog", { name: "Cobro en efectivo" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Añadir billete de $5.000" }));
     expect(screen.getByTestId("tendered-display").textContent).toBe("$5.000");
-    fireEvent.click(screen.getByRole("button", { name: "Ocultar billetes y monedas" }));
-    expect(screen.queryByRole("button", { name: "Añadir billete de $5.000" })).toBeNull();
+    fireEvent.click(screen.getByTestId("cash-tab-monedas"));
+    expect(screen.getByTestId("cash-panel-monedas").hidden).toBe(false);
     expect(screen.getByTestId("tendered-display").textContent).toBe("$5.000");
+    fireEvent.click(screen.getByTestId("close-cash-payment-dialog"));
+    expect(screen.queryByTestId("cash-payment-dialog")).toBeNull();
     expect(calls.get("payment.register.cash")).toBeUndefined();
   });
 
@@ -245,6 +255,8 @@ describe("SalePanel — vertical comercial", () => {
     const layout = container.querySelector(".pos-sale-layout");
     const checkout = screen.getByTestId("sale-created");
     expect(layout?.contains(checkout)).toBe(true);
+    await openCashDialog();
+    fireEvent.click(screen.getByTestId("cash-tab-calculadora"));
     fireEvent.change(screen.getByLabelText("Efectivo recibido (COP)"), { target: { value: "1000" } });
     const estimate = await screen.findByTestId("cash-change-estimate");
     expect(estimate.getAttribute("data-coverage")).toBe("shortage");
@@ -259,23 +271,25 @@ describe("SalePanel — vertical comercial", () => {
     install({ ...BASE_OVERRIDES, "payment.register.cash": cashResult("CONFIRMED", true) });
     render(<SalePanel />);
     await openShift(); await addProduct(); await createSale();
+    await openCashDialog();
+    fireEvent.click(screen.getByTestId("cash-tab-calculadora"));
     fireEvent.click(screen.getByRole("button", { name: "4" }));
     fireEvent.click(screen.getByRole("button", { name: "00" }));
     fireEvent.click(screen.getByRole("button", { name: "0" }));
-    fireEvent.click(screen.getByTestId("charge-cash-button"));
+    await confirmCashPayment();
     await screen.findByTestId("sale-completed");
     const request = calls.get("payment.register.cash")![0];
     expect(PaymentRegisterCashRequestSchema.safeParse(request).success).toBe(true);
     expect((request as { payload: { tendered_amount: string } }).payload.tendered_amount).toBe("4000.000000");
   });
 
-
   it("supports a partial cash payment without calculating a new total in the renderer", async () => {
     install({ ...BASE_OVERRIDES, "payment.register.cash": cashResult("CONFIRMED", false) });
     render(<SalePanel />);
     await openShift(); await addProduct(); await createSale();
     fireEvent.change(screen.getByTestId("payment-amount-input"), { target: { value: "2000" } });
-    fireEvent.click(screen.getByTestId("charge-cash-button"));
+    await openCashDialog();
+    await confirmCashPayment();
     await screen.findByTestId("payment-partial");
     const request = calls.get("payment.register.cash")![0];
     expect(PaymentRegisterCashRequestSchema.safeParse(request).success).toBe(true);
@@ -291,7 +305,8 @@ describe("SalePanel — vertical comercial", () => {
     await openShift();
     await addProduct();
     await createSale();
-    fireEvent.click(screen.getByTestId("charge-cash-button"));
+    await openCashDialog();
+    await confirmCashPayment();
     await screen.findByTestId("sale-completed");
 
     const request = calls.get("payment.register.cash")![0] as { payload: Record<string, unknown> };
@@ -306,7 +321,8 @@ describe("SalePanel — vertical comercial", () => {
     await openShift();
     await addProduct();
     await createSale();
-    fireEvent.click(screen.getByTestId("charge-cash-button"));
+    await openCashDialog();
+    await confirmCashPayment();
     await screen.findByTestId("sale-completed");
 
     expect(chime).toHaveBeenCalledTimes(1);
@@ -318,7 +334,8 @@ describe("SalePanel — vertical comercial", () => {
     await openShift();
     await addProduct();
     await createSale();
-    fireEvent.click(screen.getByTestId("charge-cash-button"));
+    await openCashDialog();
+    await confirmCashPayment();
     await screen.findByTestId("payment-partial");
 
     expect(screen.getByTestId("confirmed-coverage").textContent).toBe("2000.000000");
@@ -331,7 +348,8 @@ describe("SalePanel — vertical comercial", () => {
     await openShift();
     await addProduct();
     await createSale();
-    fireEvent.click(screen.getByTestId("charge-cash-button"));
+    await openCashDialog();
+    await confirmCashPayment();
     await screen.findByTestId("sale-completed");
 
     expect(chime).not.toHaveBeenCalled();
@@ -346,13 +364,15 @@ describe("SalePanel — vertical comercial", () => {
     await openShift();
     await addProduct();
     await createSale();
-    fireEvent.click(screen.getByTestId("charge-cash-button"));
+    await openCashDialog();
+    await confirmCashPayment();
 
     await waitFor(() => {
       expect(screen.getByTestId("sale-error").textContent).toBe("CASH_SHIFT_NOT_OPEN");
     });
     expect(chime).not.toHaveBeenCalled();
     expect(screen.queryByTestId("sale-completed")).toBeNull();
+    expect(screen.getByTestId("cash-payment-dialog")).toBeTruthy();
   });
 
   it("recovers a saved cart and server-owned open shift in a fresh panel", async () => {

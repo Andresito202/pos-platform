@@ -1,0 +1,25 @@
+{
+  "head_context": "commercial-cloud-candidate",
+  "neverBuiltDependencies": [
+    "argon2"
+  ],
+  "packageImportMethod": "copy",
+  "storeDir": ".pnpm-store",
+  "resolved": "/agent/repos/pos-platform/node_modules/.pnpm/argon2@0.45.1/node_modules/argon2/argon2.cjs",
+  "platform": "linux",
+  "arch": "x64",
+  "node": "v22.23.4",
+  "allVerifyOk": true,
+  "allRejectWrong": true,
+  "hash_ms": {
+    "p50": 17.8,
+    "p95": 42.9,
+    "p99": 42.9
+  },
+  "verify_ms": {
+    "p50": 35,
+    "p95": 160.8,
+    "p99": 160.8
+  },
+  "samples": 20
+}
