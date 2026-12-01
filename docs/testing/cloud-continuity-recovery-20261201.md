@@ -241,3 +241,27 @@ Separado por criterio:
 - Recoverable **source in transcripts** (uncommitted design-review); reconstructed as productive code on `cursor/cash-payment-dialog-46dc` (separate from SCM).
 - Local: SalePanel + CashPaymentDialog **42/42 PASS**.
 
+
+## Bloque 3 — 2026-12-01 CI estabilización
+
+### HEAD citados por ChatGPT vs tip remoto
+
+| PR | ChatGPT HEAD | Tip tras fix común |
+|---|---|---|
+| #163 | `e3f4d96e` | `d4f7eaf7` |
+| #164 | `0830fdae` | `8728d8f9` |
+| #165 | `84fbf4c6` | `79e12e02` |
+| Portal #9 | `b94d3df2` | CI SUCCESS (sin cambio de install) |
+
+### Causa raíz demostrada (compartida)
+
+1. Override necesario `cross-spawn@7.1.0` hace fallar en Windows el script `argon2` → `cross-env … node-gyp-build` con `MODULE_NOT_FOUND` hacia `node-gyp-build@4.8.4/...` bajo la raíz del repo.
+2. `.pnpmfile.cjs` **no** reescribió el lifecycle script en `node_modules` y además rompió `portable-image` (`ERR_PNPM_LOCKFILE_CONFIG_MISMATCH` / `pnpmfileChecksum` porque el Dockerfile no copia el pnpmfile).
+3. `main@dc00e43a` Windows G1.2 histórico **SUCCESS** sin ese override.
+
+### Corrección común (una sola, cherry-pick a #163/#164/#165)
+
+- Eliminar `.pnpmfile.cjs`.
+- `pnpm.neverBuiltDependencies: ["argon2"]` (prebuilds incluyen `win32-x64`).
+- Conservar overrides de auditoría (Commercial ops vulnerability gate intacto).
+
