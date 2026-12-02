@@ -1,0 +1,91 @@
+name: Commercial ephemeral circuit (cloud)
+
+# Ephemeral integration evidence — NOT permanent staging / NOT production.
+# Reuses existing probes: postgres bindings + Central bridge smoke + local-service enrollment units.
+# Does not enable commercial SCM or publish installers.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/central-authority/**'
+      - 'apps/pos-local-service/**'
+      - 'tools/target-migrations/**'
+      - '.github/workflows/commercial-ephemeral-circuit.yml'
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  circuit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16.14
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      POSTGRES_TEST_URL: postgres://postgres@127.0.0.1:55432/postgres
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Central bridge + enrollment unit circuit
+        run: |
+          pnpm --filter @pos-platform/central-authority exec vitest run \
+            tests/commercial-portal-bridge.test.ts \
+            tests/portal-central-bridge-cloud-smoke.test.ts
+          pnpm --filter @pos-platform/pos-local-service exec vitest run \
+            tests/device-enrollment-central.test.ts \
+            tests/android-device-enrollment-composition.test.ts \
+            tests/android-business-native-central.test.ts
+      - name: Offline sync + 3000 outbox burst (local engine)
+        run: |
+          pnpm --filter @pos-platform/pos-local-service exec vitest run \
+            tests/bloque5-offline-sync-e2e.test.ts
+      - name: PostgreSQL license acceptance bindings (postgres-033)
+        run: |
+          pnpm --filter @pos-platform/target-migrations test -- \
+            tests/postgres-033-bindings.test.ts
+      - name: Write circuit summary
+        if: always()
+        run: |
+          mkdir -p artifacts
+          cat > artifacts/commercial-ephemeral-circuit.json <<EOF
+          {
+            "kind": "ephemeral_ci_circuit",
+            "claim": "NOT_PERMANENT_STAGING",
+            "sha": "${{ github.sha }}",
+            "includes": [
+              "central_bridge_smoke",
+              "enrollment_android_units",
+              "offline_sync_3000_burst",
+              "postgres_033_license_bindings"
+            ]
+          }
+          EOF
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: commercial-ephemeral-circuit
+          path: artifacts/commercial-ephemeral-circuit.json
