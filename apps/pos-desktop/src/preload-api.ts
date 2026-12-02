@@ -27,6 +27,7 @@ export const RENDERER_API_METHODS = [
   "payment.factus_pay.resume",
   "payment.cancel",
   "payment.get",
+  "payment.destination.get",
   "customer.register",
   "customer.get",
   "customer.find",

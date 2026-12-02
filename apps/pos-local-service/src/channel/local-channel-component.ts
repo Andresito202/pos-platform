@@ -14,6 +14,7 @@ import type { OperationConfirmationComponent } from "../operations/operation-con
 import type { CommercialComponent } from "../commercial/commercial-component.js";
 import { CommercialRequestHandler } from "../commercial/commercial-request-handler.js";
 import { LocalChannelAuthenticator, localChannelEndpoint, readWindowsScmProvision } from "@pos-platform/local-channel";
+import { SqliteMerchantDestinationProjectionStore } from "../payments/sqlite-merchant-destination-projection-store.js";
 import { SqliteReplayStateStore } from "./sqlite-replay-state.js";
 import { LocalChannelServer, type ChannelRequestContext } from "./server.js";
 import { loadOrCreateWindowsLocalChannelSecret } from "./secret.js";
@@ -58,6 +59,7 @@ export class LocalChannelComponent implements RuntimeComponent {
       config,
       commercial,
       connectionId => this.getLocalOperatorRegistry()?.resolve(connectionId) ?? null,
+      () => new SqliteMerchantDestinationProjectionStore(localDatabase.database),
     );
     const endpoint = localChannelEndpoint(config.installation_id);
     this.endpoint = config.windows_scm_handoff_file === undefined ? endpoint : `${endpoint}-scm`;

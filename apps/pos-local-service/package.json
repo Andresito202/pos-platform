@@ -15,13 +15,14 @@
   "dependencies": {
     "@pos-platform/application": "workspace:*",
     "@pos-platform/contracts": "workspace:*",
-    "@pos-platform/device-trust": "workspace:*",
-    "@pos-platform/observability": "workspace:*",
-    "zod": "4.6.6",
+    "@pos-platform/database-postgres": "workspace:*",
     "@pos-platform/database-sqlite": "workspace:*",
+    "@pos-platform/device-trust": "workspace:*",
+    "@pos-platform/domain": "workspace:*",
     "@pos-platform/fiscal-adapters": "workspace:*",
     "@pos-platform/local-channel": "workspace:*",
-    "@pos-platform/database-postgres": "workspace:*"
+    "@pos-platform/observability": "workspace:*",
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@types/node": "22.20.1",

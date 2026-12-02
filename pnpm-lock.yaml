@@ -48,6 +48,12 @@ importers:
       '@pos-platform/device-trust':
         specifier: workspace:*
         version: link:../../packages/device-trust
+      '@pos-platform/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
+      '@pos-platform/local-channel':
+        specifier: workspace:*
+        version: link:../../packages/local-channel
       '@pos-platform/observability':
         specifier: workspace:^
         version: link:../../packages/observability
@@ -160,6 +166,9 @@ importers:
       '@pos-platform/device-trust':
         specifier: workspace:*
         version: link:../../packages/device-trust
+      '@pos-platform/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
       '@pos-platform/fiscal-adapters':
         specifier: workspace:*
         version: link:../../packages/fiscal-adapters
@@ -299,6 +308,10 @@ importers:
         version: 4.1.12(@opentelemetry/api@1.10.0)(@types/node@22.20.1)(jsdom@26.1.0)(vite@8.2.4(@types/node@22.20.1)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.12)(yaml@2.9.0))
 
   packages/domain:
+    dependencies:
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
     devDependencies:
       '@types/node':
         specifier: 22.20.1
