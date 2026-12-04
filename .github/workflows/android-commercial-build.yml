@@ -68,8 +68,12 @@ jobs:
         if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.full_apk)
         run: pnpm install --frozen-lockfile
       - name: Prepare pinned runtime inputs
+        id: prepare
         if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.full_apk)
         run: node tools/android-runtime/prepare-runtime.mjs
+      - name: Report signed index differences for explicit input review
+        if: failure() && steps.prepare.outcome == 'failure'
+        run: python3 tools/android-runtime/verify-runtime-inputs.py tools/android-runtime/build/runtime-inputs --review-lock tools/android-runtime/runtime-input-lock.json
       - name: Verify signed runtime metadata and packages
         if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.full_apk)
         run: python3 tools/android-runtime/verify-runtime-inputs.py tools/android-runtime/build/runtime-inputs
