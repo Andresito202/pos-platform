@@ -61,14 +61,14 @@ export async function proveQrOverHttps(input: {
   await seed.query(`
     INSERT INTO identity.device_registry
       (device_id,installation_id,tenant_id,company_id,device_key_id,device_public_key,device_public_key_algorithm,status,trust_key_id,trust_key_purpose,created_at,updated_at)
-    VALUES($1,$2,$3,$4,$1,$5,'Ed25519','ACTIVE','D3_QR_TEST','DEVICE_TRUST',now(),now())
-  `, [deviceId, installationId, ids.tenant, ids.company, Buffer.from(deviceKey.publicKey.export({ type: "spki", format: "pem" }))]);
+    VALUES($1,$2,$3,$4,$6,$5,'Ed25519','ACTIVE','D3_QR_TEST','DEVICE_TRUST',now(),now())
+  `, [deviceId, installationId, ids.tenant, ids.company, Buffer.from(deviceKey.publicKey.export({ type: "spki", format: "pem" })), deviceId]);
   await seed.query(`
     INSERT INTO identity.device_credentials
       (credential_id,device_id,installation_id,tenant_id,company_id,device_key_id,trust_key_id,key_purpose,status,generation,issued_at,expires_at,credential_checksum,issuer_signature,created_at)
-    VALUES($1,$2,$3,$4,$5,$2,'D3_QR_TEST','DEVICE_TRUST','ACTIVE',1,now(),now()+interval '1 hour',$6,$7,now())
+    VALUES($1,$2,$3,$4,$5,$8,'D3_QR_TEST','DEVICE_TRUST','ACTIVE',1,now(),now()+interval '1 hour',$6,$7,now())
   `, [credentialId, deviceId, installationId, ids.tenant, ids.company,
-    createHash("sha256").update(credentialId).digest("hex"), Buffer.from("disposable CI fixture")]);
+    createHash("sha256").update(credentialId).digest("hex"), Buffer.from("disposable CI fixture"), deviceId]);
 
   const policy = BusinessAdministrationProvisionSchema.parse({
     profile: "CAMACHO_BUSINESS_ADMINISTRATION_V1", origin, rp_id: "127.0.0.1", expected_database: "camacho_pos",
