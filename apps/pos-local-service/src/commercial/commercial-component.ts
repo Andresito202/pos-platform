@@ -56,6 +56,7 @@ import {
 import type { CashRegisterLicenseGate, SectorLicenseGate } from "../security/license-capacity-gate.js";
 import type { SyncScope } from "../sync/durable-sync-store.js";
 
+import { SqliteLocalAuditStore } from "../admin/sqlite-local-audit-store.js";
 import { SqliteAdminMetricsStore } from "../admin/sqlite-admin-metrics-store.js";
 import { GetAdminMetricsUseCase } from "../admin/get-admin-metrics-use-case.js";
 import { SqliteWaitingCartStore } from "../sales/sqlite-waiting-cart-store.js";
@@ -176,6 +177,7 @@ export class CommercialComponent implements RuntimeComponent {
         readonly getBakeryProductionTrace: GetBakeryProductionTraceUseCase;
         readonly addPresentation: AddPresentationUseCase;
         readonly upsertFoodPolicy: UpsertFoodPolicyUseCase;
+        readonly localAudit: SqliteLocalAuditStore;
         readonly getAdminMetrics: GetAdminMetricsUseCase;
         readonly waitingCarts: SqliteWaitingCartStore;
         readonly getReceipt: GetReceiptUseCase;
@@ -309,7 +311,7 @@ export class CommercialComponent implements RuntimeComponent {
   get getBakeryProductionTrace(): GetBakeryProductionTraceUseCase { return this.ready.getBakeryProductionTrace; }
   get addPresentation(): AddPresentationUseCase { return this.ready.addPresentation; }
   get upsertFoodPolicy(): UpsertFoodPolicyUseCase { return this.ready.upsertFoodPolicy; }
-  get auditDatabase() { return this.localDatabase.database; }
+  get localAudit(): SqliteLocalAuditStore { return this.ready.localAudit; }
   get getAdminMetrics(): GetAdminMetricsUseCase { return this.ready.getAdminMetrics; }
   get waitingCarts(): SqliteWaitingCartStore { return this.ready.waitingCarts; }
   get getReceipt(): GetReceiptUseCase { return this.ready.getReceipt; }
@@ -442,6 +444,7 @@ export class CommercialComponent implements RuntimeComponent {
       createInventoryReservation: new CreateInventoryReservationUseCase(inventoryStore),
       releaseInventoryReservation: new ReleaseInventoryReservationUseCase(inventoryStore),
       executeTransform: new ExecuteTransformUseCase(inventoryStore),
+      localAudit: new SqliteLocalAuditStore(database),
       getAdminMetrics: new GetAdminMetricsUseCase(new SqliteAdminMetricsStore(database)),
       waitingCarts: new SqliteWaitingCartStore(database, this.now),
       // El recibo no escribe: su almacen solo lee la venta ya cobrada (`DEC-019`).
