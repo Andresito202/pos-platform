@@ -28,8 +28,8 @@ import type { ServiceConfig } from "../src/config.js";
  * pruebas existentes no lo detectaron porque `commercial-ipc.test.ts` invoca
  * `CommercialRequestHandler` directamente y nunca atraviesa este componente.
  *
- * La lista se toma de `IpcMessageTypeSchema.options`, de modo que un tipo nuevo
- * en el contrato queda cubierto sin editar esta prueba.
+ * La prueba general toma los tipos de `IpcMessageTypeSchema.options`. La prueba
+ * focalizada enumera los tipos de pagos para revisar explícitamente cada cambio.
  *
  * **Sólo Windows.** El componente calcula su endpoint en el constructor con
  * `localChannelEndpoint(installation_id)`, que fuera de `win32` exige un
@@ -168,6 +168,7 @@ describe("Local channel routing coverage", () => {
       "payment.factus_pay.resume",
       "payment.cancel",
       "payment.get",
+      "payment.destination.get",
     ]);
 
     for (const messageType of paymentTypes) {
