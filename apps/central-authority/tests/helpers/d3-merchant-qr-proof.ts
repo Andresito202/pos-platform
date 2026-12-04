@@ -157,10 +157,17 @@ export async function proveQrOverHttps(input: {
     const status = await signedRequest("floor");
     assert.ok(snapshot.artifact);
     assert.equal(typeof status.current_sequence, "number");
+    const replacement = await business("create", { draft: { kind: "NEQUI_BUSINESS_QR", label: "Reemplazo D3",
+      destination_reference: "CI-REPLACEMENT", qr_asset_id: asset.id, qr_sha256: asset.sha256 } });
+    await business("revoke", { id: published.id, expected_version: published.version });
+    const next = await business("publish", { id: replacement.id, expected_version: replacement.version });
+    const changed = await signedRequest("snapshot");
+    await business("revoke", { id: next.id, expected_version: next.version });
+    const cleared = await signedRequest("snapshot");
     writeFileSync(input.output, JSON.stringify({
       scope: { tenantId: ids.tenant, companyId: ids.company, installationId, environment: "SANDBOX" },
       keyId, publicKey: signing.publicKey.export({ type: "spki", format: "pem" }), artifact: snapshot.artifact,
-      beforeAckFloor: status.floor, expectedSequence: status.current_sequence, expectedAssetId: asset.id, expectedDigest: asset.sha256,
+      replacementArtifact: changed.artifact, revokedArtifact: cleared.artifact, beforeAckFloor: status.floor, expectedSequence: status.current_sequence, expectedAssetId: asset.id, expectedDigest: asset.sha256,
     }), { mode: 0o600 });
   } finally {
     if (server.listening) {

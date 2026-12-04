@@ -39,6 +39,18 @@ async function open() {
   await screen.findByRole("button", { name: "Editar C1" });
 }
 describe("original administrative panel BUSINESS integration", () => {
+  it("publishes and deactivates the revision displayed by Central", async () => {
+    const draft = { id: uuidV7(), version: 1, label: "Prueba", status: "DRAFT" as const,
+      kind: "NEQUI_BUSINESS_QR", destination_reference: "CI-ONLY" };
+    vi.spyOn(BusinessClient.prototype, "merchantDestinations").mockResolvedValueOnce([draft])
+      .mockResolvedValueOnce([{ ...draft, version: 2, status: "PUBLISHED" }]).mockResolvedValueOnce([]);
+    const transition = vi.spyOn(BusinessClient.prototype, "transitionMerchantQr").mockResolvedValue();
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Consultar destinos QR" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Publicar Prueba" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Desactivar Prueba" }));
+    await waitFor(() => expect(transition.mock.calls).toEqual([["publish",draft.id,1],["revoke",draft.id,2]]));
+  });
   it("uses returned scope and existing version for edit and retire, then closes BUSINESS", async () => {
     await open(); expect(BusinessClient.prototype.list).toHaveBeenCalledWith(scope,null);
     fireEvent.click(screen.getByRole("button", { name: "Editar C1" }));

@@ -16,7 +16,7 @@ it.skipIf(!fixture)("verifies the Central-issued QR and persists it in the real 
   const evidence = JSON.parse(readFileSync(fixture!, "utf8")) as {
     scope: { tenantId: string; companyId: string; installationId: string; environment: "SANDBOX" };
     keyId: string; publicKey: string; artifact: unknown; beforeAckFloor: number | null;
-    expectedSequence: number; expectedAssetId: string; expectedDigest: string;
+    replacementArtifact: unknown; revokedArtifact: unknown; expectedSequence: number; expectedAssetId: string; expectedDigest: string;
   };
   const path = mkdtempSync(join(tmpdir(), "camacho-qr-projection-"));
   try {
@@ -36,6 +36,13 @@ it.skipIf(!fixture)("verifies the Central-issued QR and persists it in the real 
       expect(qr).toMatchObject({ kind: "NEQUI_BUSINESS_QR", destination_reference: "CI-QR-TEST-ONLY",
         qr_asset_id: evidence.expectedAssetId, qr_sha256: evidence.expectedDigest });
       expect(createHash("sha256").update(Buffer.from(qr.qr_png_base64!, "base64")).digest("hex")).toBe(evidence.expectedDigest);
+      for (const [artifact, references] of [
+        [evidence.replacementArtifact, ["CI-REPLACEMENT"]], [evidence.revokedArtifact, []],
+      ] as const) {
+        expect((await activation.acceptSigned(artifact, evidence.scope)).kind).toBe("ACTIVATED");
+        const visible = visibleCompanyDestinations(store.load(evidence.scope)!, evidence.scope, new Date().toISOString());
+        expect(visible.map(row => row.destination_reference)).toEqual(references);
+      }
     } finally { db.close(); }
   } finally { rmSync(path, { recursive: true, force: true }); }
 });
