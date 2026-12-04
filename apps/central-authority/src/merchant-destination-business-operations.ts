@@ -101,8 +101,9 @@ export class MerchantBusinessDestinationOperations {
   }
   if(request.action==="create"){
     only(input,["draft"]);
-    const draft=MerchantDestinationDraftSchema.parse(input.draft);
-    return commands.createDraft(access,uuidV7(),draft,new Date().toISOString());
+    const draft=MerchantDestinationDraftSchema.safeParse(input.draft);
+    if (!draft.success) throw Error("QR001_INVALID_REQUEST");
+    return commands.createDraft(access,uuidV7(),draft.data,new Date().toISOString());
   }
   if(request.action==="publish"||request.action==="revoke"){
     only(input,["id","expected_version"]);

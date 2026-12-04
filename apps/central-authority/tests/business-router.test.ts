@@ -74,6 +74,8 @@ async function post(path: string, body: unknown = {}, headers: Record<string,str
   });
 }
 let mfaAccepted = true;
+let merchantDestinationAdminAllowed = false;
+const merchantDispatch = vi.fn();
 async function login() {
   const begin = await post("/v1/business/login/begin", { email: "owner@example.test", password: "test-only" });
   expect(begin.status).toBe(200);
@@ -85,6 +87,7 @@ async function login() {
 beforeEach(async () => {
   calls.length = 0; revoked = false; allowed = true; used = 0; version = 1; auditFails = false; mfaAccepted = true; cookieHash = ""; csrfHash = "";
   existingMaster = null; creationEvidence = []; bindings.clear();
+  merchantDestinationAdminAllowed = false; merchantDispatch.mockReset();
   // Explicit MFA verification boundary double. Issuer, browser authority,
   // permissions guard, cash use case, router and HTTPS transport are real.
   vi.spyOn(BusinessInitialMfaFlow.prototype, "begin").mockResolvedValue({ challengeId: uuidV7(), challenge: "challenge", credentialId: "credential", userVerification: "required" });
@@ -101,7 +104,11 @@ beforeEach(async () => {
     renderer: { directory: "TEST_ONLY", maximum_asset_bytes: 10000 }, limits: { challenge_ms: 60000, session_ms: 300000, browser_ms: 300000, mfa_age_ms: 60000, reauthentication_ms: 300000, idle_ms: 300000,
       sql_lock_ms: 2000, sql_statement_ms: 10000, maximum_body_bytes: 16384, maximum_pending_flows: 10, requests_per_window: 100, maximum_buckets: 100, request_window_ms: 60000, maximum_login_per_account: 20,
       login_window_ms: 60000, maximum_login_per_address: 40 } });
-  server.on("request", createCentralRouter(async (_req,res) => { res.writeHead(404); res.end('{"code":"FALLBACK"}'); }, createBusinessAdministrationHandler(pool,policy,"TEST_VERIFIER_NOT_USED")));
+  server.on("request", createCentralRouter(async (_req,res) => { res.writeHead(404); res.end('{"code":"FALLBACK"}'); }, createBusinessAdministrationHandler(pool,policy,"TEST_VERIFIER_NOT_USED", null, null, false, {
+    dispatch(input) {
+      return merchantDestinationAdminAllowed ? merchantDispatch(input) : Promise.reject(Error("QR001_ADMIN_DENIED_OR_AMBIGUOUS_COMPANY"));
+    },
+  })));
 });
 afterEach(async () => { vi.restoreAllMocks(); if (server) { server.closeAllConnections(); await new Promise<void>(resolve => server!.close(() => resolve())); } });
 
@@ -114,6 +121,40 @@ describe("Central production router over HTTPS (MFA and PostgreSQL boundary doub
     expect(listed.status).toBe(200); expect(listed.body.registers[0].id).toBe(registerId);
     expect(calls.some(c => c.sql.includes("INSERT INTO identity.sessions"))).toBe(true);
     expect(calls.some(c => c.sql.includes("CASH_REGISTER_MANAGE"))).toBe(true);
+  });
+  it("does not expose merchant publication when the feature is not mounted", async () => {
+    server!.removeAllListeners("request");
+    server!.on("request", createCentralRouter(async (_req, res) => { res.writeHead(404); res.end('{"code":"FALLBACK"}'); },
+      createBusinessAdministrationHandler(pool, policy, "TEST_VERIFIER_NOT_USED")));
+    const { headers } = await login();
+    const response = await post("/v1/business/merchant-destinations/list", {}, headers);
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ code: "BUSINESS_NOT_FOUND" });
+    expect(merchantDispatch).not.toHaveBeenCalled();
+  });
+  it("passes only the authenticated BUSINESS identity to merchant destination publication", async () => {
+    merchantDestinationAdminAllowed = true;
+    merchantDispatch.mockResolvedValue({ status: "PUBLISHED" });
+    const target = "/v1/business/merchant-destinations/publish";
+    const payload = { id: uuidV7(), expected_version: 1 };
+    expect((await post(target, payload)).status).toBe(401);
+    expect(merchantDispatch).not.toHaveBeenCalled();
+    const { headers } = await login();
+    expect((await post(target, payload, { ...headers, "x-csrf-token": "invalid" })).status).toBe(401);
+    expect(merchantDispatch).not.toHaveBeenCalled();
+    const response = await post(target, payload, headers);
+    expect(response.status).toBe(200);
+    expect(merchantDispatch).toHaveBeenCalledExactlyOnceWith({
+      action: "publish",
+      payload,
+      session: { sessionId, userId: ids.user, tenantId: ids.tenant, tenantMembershipId: ids.member },
+    });
+  });
+  it("returns a bounded forbidden response when merchant publication lacks an authorized company", async () => {
+    const { headers } = await login();
+    const response = await post("/v1/business/merchant-destinations/list", {}, headers);
+    expect(response.status).toBe(403);
+    expect(response.body).toEqual({ code: "BUSINESS_MERCHANT_DESTINATION_FORBIDDEN" });
   });
   it("rejects MFA without issuing a session", async () => {
     mfaAccepted = false; expect((await login()).completed.status).toBe(401);
