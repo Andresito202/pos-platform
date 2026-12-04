@@ -1,0 +1,106 @@
+name: Commercial ephemeral circuit (cloud)
+
+# Ephemeral integration evidence — NOT permanent staging / NOT production.
+# Reuses existing probes: postgres bindings + Central bridge smoke + local-service enrollment units.
+# Does not enable commercial SCM or publish installers.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/central-authority/**'
+      - 'apps/pos-local-service/**'
+      - 'tools/target-migrations/**'
+      - '.github/workflows/commercial-ephemeral-circuit.yml'
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  circuit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16.14
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      POSTGRES_TEST_URL: postgres://postgres@127.0.0.1:55432/postgres
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Central bridge + enrollment unit circuit
+        run: |
+          pnpm --filter @pos-platform/central-authority exec vitest run \
+            tests/commercial-portal-bridge.test.ts \
+            tests/portal-central-bridge-cloud-smoke.test.ts
+          pnpm --filter @pos-platform/pos-local-service exec vitest run \
+            tests/device-enrollment-central.test.ts \
+            tests/android-device-enrollment-composition.test.ts \
+            tests/android-business-native-central.test.ts
+      - name: Offline sync + 3000 outbox burst (local engine)
+        run: |
+          pnpm --filter @pos-platform/pos-local-service exec vitest run \
+            tests/bloque5-offline-sync-e2e.test.ts
+      - name: PostgreSQL license acceptance bindings (postgres-033)
+        shell: bash
+        env:
+          TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          # Ephemeral CI server only. The original migration runner requires TLS;
+          # use an explicit test CA rather than weakening that invariant.
+          docker exec --user postgres "$TEST_POSTGRES_CONTAINER" openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/binding-test.key -out /tmp/binding-test.crt -days 1 -subj /CN=localhost -addext 'subjectAltName=IP:127.0.0.1,DNS:localhost'
+          docker exec --user postgres "$TEST_POSTGRES_CONTAINER" psql -qc "ALTER SYSTEM SET ssl_cert_file='/tmp/binding-test.crt'"
+          docker exec --user postgres "$TEST_POSTGRES_CONTAINER" psql -qc "ALTER SYSTEM SET ssl_key_file='/tmp/binding-test.key'"
+          docker exec --user postgres "$TEST_POSTGRES_CONTAINER" psql -qc "ALTER SYSTEM SET ssl='on'"
+          docker exec --user postgres "$TEST_POSTGRES_CONTAINER" psql -qc 'SELECT pg_reload_conf()'
+          docker cp "$TEST_POSTGRES_CONTAINER:/tmp/binding-test.crt" "$RUNNER_TEMP/binding-test-ca.crt"
+          CASH_BINDING_TEST_URL="${POSTGRES_TEST_URL}?sslmode=verify-full&sslrootcert=${RUNNER_TEMP}/binding-test-ca.crt" pnpm --filter @pos-platform/target-migrations exec vitest run \
+            tests/postgres-033-bindings.test.ts --reporter=default --reporter=json \
+            --outputFile.json="$RUNNER_TEMP/postgres-033.json"
+          node -e '
+            const report = require(process.env.RUNNER_TEMP + "/postgres-033.json");
+            if (!report.numTotalTests || report.numPassedTests !== report.numTotalTests) {
+              throw new Error("Every PostgreSQL 033 binding test must execute and pass");
+            }
+          '
+      - name: Write circuit summary
+        run: |
+          mkdir -p artifacts
+          cat > artifacts/commercial-ephemeral-circuit.json <<EOF
+          {
+            "kind": "ephemeral_ci_circuit",
+            "claim": "NOT_PERMANENT_STAGING",
+            "sha": "${{ github.sha }}",
+            "includes": [
+              "central_bridge_smoke",
+              "enrollment_android_units",
+              "offline_sync_3000_burst",
+              "postgres_033_license_bindings"
+            ]
+          }
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: commercial-ephemeral-circuit
+          path: artifacts/commercial-ephemeral-circuit.json
