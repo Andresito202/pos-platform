@@ -502,6 +502,23 @@ test("Caja cobra en dos transferencias con aprobación manual y saldo persistido
     const first = await page.getByTestId("transfer-payment-id").textContent();
 
     await expect(page.getByTestId("confirm-transfer-button")).toHaveCount(0);
+    const cashierApproval = await page.evaluate(async (paymentId) => {
+      type Receipt = { status: string; result: { outcome: string } };
+      const service = (globalThis as unknown as {
+        posService: Record<string, (request: unknown) => Promise<Receipt>>;
+      }).posService;
+      return service["payment.transfer.confirm"]!({
+        protocol_version: "1.0.0",
+        message_type: "payment.transfer.confirm",
+        request_id: crypto.randomUUID(),
+        correlation_id: crypto.randomUUID(),
+        payload_schema_version: "1.0.0",
+        operation_id: crypto.randomUUID(),
+        idempotency_key: "cashier-confirm:" + crypto.randomUUID(),
+        payload: { payment_id: paymentId, expected_version: 1 },
+      });
+    }, first!);
+    expect(cashierApproval).toMatchObject({ status: "REJECTED", result: { outcome: "UNAUTHORIZED" } });
     const supervisor = await launchDesktop("supervisor");
     try {
       const review = await activateOperator(supervisor, supervisorAssertion);
