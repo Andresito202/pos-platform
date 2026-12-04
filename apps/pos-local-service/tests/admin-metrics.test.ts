@@ -242,3 +242,14 @@ describe("GetAdminMetricsUseCase", () => {
     expect(store.readSales).toHaveBeenNthCalledWith(2, SCOPE, { businessDate: "2026-09-07" });
   });
 });
+
+describe("alcance de los reportes", () => {
+  for (const field of ["companyId", "branchId"] as const) {
+    it("rechaza la consulta con " + field + " ajeno antes de leer agregados", () => {
+      const store = createStore();
+      const result = new GetAdminMetricsUseCase(store).execute({ ...SCOPE, [field]: USER }, auth(["REPORTING_SALES_AGGREGATE_READ"]), at);
+      expect(result.kind).toBe("UNAUTHORIZED");
+      expect(store.readSales).not.toHaveBeenCalled();
+    });
+  }
+});

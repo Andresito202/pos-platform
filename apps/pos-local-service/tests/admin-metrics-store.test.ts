@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LocalDatabase } from "@pos-platform/database-sqlite";
+import { SqliteLocalAuditStore } from "../src/admin/sqlite-local-audit-store.js";
 import { SqliteAdminMetricsStore } from "../src/admin/sqlite-admin-metrics-store.js";
 import type { SyncScope } from "../src/sync/durable-sync-store.js";
 
@@ -305,5 +306,24 @@ describe("SqliteAdminMetricsStore isolation and payment semantics", () => {
     expect(sales.amount).toBe("1000.000000");
     expect(payments.confirmed_amount).toBe("1000.000000");
     expect(sales.amount).toBe(payments.confirmed_amount);
+  });
+});
+
+describe("audit.event.list local projection", () => {
+  it("paginates scoped events without returning identity, correlation or details", async () => {
+    const db = await openDatabase();
+    const insert = db.native.prepare(
+      `INSERT INTO local_operation_audit(tenant_id,company_id,branch_id,device_id,actor_type,actor_id,session_id,action_code,resource_type,resource_id,correlation_id,causation_id,reason_code,details_json,created_at)
+       VALUES(?,?,?,?,'USER',?,?,'SALE_CREATED','SALE',?,?,NULL,NULL,'{}',?)`,
+    );
+    for (const scope of [SCOPE_A, SCOPE_BRANCH_B, SCOPE_TENANT_B, {...SCOPE_A, deviceId: DEVICE_OTHER}, SCOPE_A]) {
+      insert.run(scope.tenantId, scope.companyId, scope.branchId, scope.deviceId, USER, randomUUID(), randomUUID(), randomUUID(), NOW);
+    }
+    const store = new SqliteLocalAuditStore(db);
+    const filter = { query: "sale", action_code: null, resource_type: null, actor_type: null, from: null, to: null, limit: 1, offset: 0 };
+    const first = store.list(SCOPE_A, filter);
+    expect(first).toHaveLength(2); // Includes the lookahead row for has_more.
+    expect(first[0]).toEqual({sequence: 5, actor_type: "USER", action_code: "SALE_CREATED", resource_type: "SALE", reason_code: null, created_at: NOW});
+    expect(store.list(SCOPE_A, {...filter, offset: 1})).toEqual(first.slice(1));
   });
 });

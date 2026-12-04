@@ -197,7 +197,7 @@ describe("SalePanel — vertical comercial", () => {
     const request = calls.get("sale.create")![0] as { payload: Record<string, unknown> };
     expect(request.payload["cash_register_id"]).toBe(REGISTER);
     expect(() => SaleCreateRequestSchema.parse(request)).not.toThrow();
-    expect(screen.getByTestId("payable-amount").textContent).toBe("3500.000000");
+    expect(screen.getByTestId("payable-amount").textContent).toBe("$3.500");
   });
 
   it("sale.create NO envía cash_shift_id: la resolución no vive en el renderer", async () => {
@@ -295,7 +295,7 @@ describe("SalePanel — vertical comercial", () => {
     expect(PaymentRegisterCashRequestSchema.safeParse(request).success).toBe(true);
     expect(request).toMatchObject({ payload: { amount: "2000.000000", tendered_amount: "2000.000000" } });
     expect(screen.getByTestId("payable-amount").getAttribute("data-amount")).toBe("3500.000000");
-    expect(screen.getByTestId("payable-amount").textContent).toBe("3500.000000");
+    expect(screen.getByTestId("payable-amount").textContent).toBe("$3.500");
     expect(chime).not.toHaveBeenCalled();
   });
 
@@ -635,7 +635,7 @@ describe("SalePanel · transferencia", () => {
     const refresh = screen.getByRole("button", { name: "Actualizar estado de la transferencia" });
     fireEvent.click(refresh);
     await screen.findByTestId("transfer-partial");
-    await waitFor(() => expect(screen.getByTestId("payment-remaining").textContent).toBe("2500.000000"));
+    await waitFor(() => expect(screen.getByTestId("payment-remaining").textContent).toBe("$2.500"));
     fireEvent.click(screen.getByTestId("reset-button"));
     expect(screen.getByTestId("sale-error").textContent).toBe("Completa la venta antes de iniciar otra.");
 
@@ -735,7 +735,7 @@ describe("SalePanel · transferencia", () => {
     // Cobertura parcial: el dinero entró, la venta no está cobrada.
     expect(chime).not.toHaveBeenCalled();
     expect(screen.queryByTestId("transfer-sale-completed")).toBeNull();
-    expect(screen.getByTestId("payment-remaining").textContent).toBe("2500.000000");
+    expect(screen.getByTestId("payment-remaining").textContent).toBe("$2.500");
     expect((screen.getByLabelText("Referencia del comprobante") as HTMLInputElement).value).toBe("");
     expect((screen.getByTestId("register-transfer-button") as HTMLButtonElement).disabled).toBe(false);
   });
@@ -755,7 +755,7 @@ describe("SalePanel · transferencia", () => {
     expect((screen.getByTestId("register-transfer-button") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(retry);
     await screen.findByTestId("transfer-partial");
-    expect(screen.getByTestId("payment-remaining").textContent).toBe("2500.000000");
+    expect(screen.getByTestId("payment-remaining").textContent).toBe("$2.500");
     expect((screen.getByTestId("register-transfer-button") as HTMLButtonElement).disabled).toBe(false);
     expect(confirm.mock.calls[1]).toEqual(confirm.mock.calls[0]);
     expect(chime).not.toHaveBeenCalled();

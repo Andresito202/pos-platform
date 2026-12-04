@@ -58,6 +58,7 @@ export const RENDERER_API_METHODS = [
   "catalog.item.find",
   "catalog.item.get",
   "catalog.item.list",
+  "audit.event.list",
   "admin.metrics.get",
   "inventory.stock.receive",
   "inventory.stock.adjust",
