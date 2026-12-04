@@ -44,9 +44,15 @@ describe("SCM transport fail-closed lifecycle", () => {
       provision, dummyDatabase, Buffer.alloc(32, 1),
       { adapter: mock, seal: () => { throw Error("must not publish"); } },
     );
+    // Warm cache so start() reaches the poll loop without publishing a capsule;
+    // this case proves durability fail-closed behavior, not handoff crypto.
+    const warmed = transport as unknown as {
+      cache?: { leaseId: string; capsule: unknown; secret: Buffer };
+      ledger: { checkConnections: () => void };
+    };
+    warmed.cache = { leaseId: "failclosed-lease", capsule: { fixture: true }, secret: Buffer.alloc(32, 2) };
     // This injected failure simulates SQLite ledger failure during polling.
-    const internal = transport as unknown as { ledger: { checkConnections: () => void } };
-    internal.ledger.checkConnections = () => { throw Error("DURABLE_LEDGER_FAILED"); };
+    warmed.ledger.checkConnections = () => { throw Error("DURABLE_LEDGER_FAILED"); };
     await transport.start(() => undefined);
     await vi.advanceTimersByTimeAsync(110);
     const closing = transport.stop();

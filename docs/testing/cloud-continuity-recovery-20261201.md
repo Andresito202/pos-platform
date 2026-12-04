@@ -336,3 +336,7 @@ Shared install root cause remains: `cross-spawn@7.1.0` + argon2 lifecycle → `n
 
 Ver `docs/testing/bloque-5-commercial-cloud-candidate-20261201.md`.
 Rama `cursor/commercial-cloud-candidate-46dc` = #164 + #165 (sin lab #163).
+
+## Post-main update (2026-12-01)
+
+Productive candidate merged via POS #166 → `main@e0c8c6fe`. SCM lab LOCAL-04 remains open on this branch (`#163`); `SCM_COMMERCIAL_CHANNEL_IDENTITY_INTEROP_NOT_PROVEN` unchanged. No commercial SCM enablement.

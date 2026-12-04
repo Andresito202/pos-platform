@@ -94,6 +94,15 @@ describe("SCM operator preflight (no native invocation, no commercial enablement
     d.receiver_file = String.raw`C:\ProgramData\CamachoPOS\lab-data\receiver.json`;
     assert.throws(() => validate(s, d), /SCM_NONCOMMERCIAL_PATH_REJECTED/);
   });
+  it("rejects CamachoPosScmLab roots even without other lab segments", () => {
+    const [s, d] = pair();
+    const lab = String.raw`C:\CamachoPosScmLab\aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`;
+    s.signer_private_file = String.raw`${lab}\service\private\signer.json`;
+    d.receiver_file = String.raw`${lab}\desktop\private\receiver.json`;
+    s.adapter_file = d.adapter_file = String.raw`${lab}\service\camacho_windows_pipe.node`;
+    s.handoff.capsule_file = d.handoff.capsule_file = String.raw`${lab}\results\capsule.json`;
+    assert.throws(() => validate(s, d), /SCM_NONCOMMERCIAL_PATH_REJECTED/);
+  });
   it("rejects shared private custody between service and desktop", () => {
     const [s, d] = pair();
     d.receiver_file = String.raw`C:\ProgramData\CamachoPOS\service\private\receiver.json`;

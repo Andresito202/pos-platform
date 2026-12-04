@@ -24,6 +24,12 @@
 
 static void check(napi_status s){if(s!=napi_ok)throw std::runtime_error("NATIVE_PIPE_API_FAILED");}
 static napi_value reject(napi_env e){napi_throw_error(e,nullptr,"WINDOWS_NATIVE_PIPE_REJECTED");return nullptr;}
+static napi_value rejectStage(napi_env e,const char* stage){
+ std::string message="WINDOWS_NATIVE_PIPE_REJECTED:";
+ message+=stage&&stage[0]?stage:"UNKNOWN";
+ napi_throw_error(e,nullptr,message.c_str());
+ return nullptr;
+}
 #ifdef _WIN32
 struct Handle{HANDLE h=INVALID_HANDLE_VALUE;Handle()=default;explicit Handle(HANDLE v):h(v){}~Handle(){if(h&&h!=INVALID_HANDLE_VALUE)CloseHandle(h);}Handle(const Handle&)=delete;};
 static void require(bool v){if(!v)throw std::runtime_error("WINDOWS_NATIVE_PIPE_REJECTED");}
@@ -163,9 +169,24 @@ static napi_value Listen(napi_env e,napi_callback_info info){try{
  size_t n=5;napi_value a[5];check(napi_get_cb_info(e,info,&n,a,nullptr,nullptr));require(n==5);auto l=std::make_unique<Listener>();l->p=policy(e,a);serviceIdentity(identity(GetCurrentProcessId()),l->p.service);
  l->stop=CreateEventW(nullptr,TRUE,FALSE,nullptr);require(l->stop!=nullptr);l->pending=makePipe(l->p,true);napi_value out,handle;check(napi_create_object(e,&out));check(napi_create_external(e,l.get(),[](napi_env,void* p,void*){delete static_cast<Listener*>(p);},nullptr,&handle));l.release();prop(e,out,"handle",handle);return out;
  }catch(...){return reject(e);}}
-struct Work{napi_env env=nullptr;napi_deferred deferred;napi_async_work work=nullptr;napi_ref ref=nullptr;Listener* listener=nullptr;Policy p;DWORD timeout=0;bool failed=false,claimed=false,queued=false;const char* stage="INITIAL";std::unique_ptr<Connection> result;
+struct Work{napi_env env=nullptr;napi_deferred deferred;napi_async_work work=nullptr;napi_ref ref=nullptr;Listener* listener=nullptr;Policy p;DWORD timeout=0;DWORD lastWin32=0;bool failed=false,claimed=false,queued=false;const char* stage="INITIAL";std::string rejectDetail;std::unique_ptr<Connection> result;
  ~Work(){if(listener&&claimed&&!queued){std::lock_guard<std::mutex>lock(listener->mutex);listener->busy=false;}if(ref)napi_delete_reference(env,ref);if(work)napi_delete_async_work(env,work);}
 };
+// Stage codes only (no SIDs/paths/secrets). Always attached to rejects so lab and
+// G1 can classify without ambient tokens. Optional win32/match detail is numeric only.
+static constexpr DWORD kNativePipeTimeoutMinMs=10;
+static constexpr DWORD kNativePipeTimeoutMaxMs=60000;
+static std::string rejectMessage(const Work& w){
+ if(!w.rejectDetail.empty())return w.rejectDetail;
+ std::string message="WINDOWS_NATIVE_PIPE_REJECTED:";
+ message+=w.stage?w.stage:"UNKNOWN";
+ const char* diag=std::getenv("CAMACHO_NATIVE_PIPE_DIAGNOSTICS");
+ if(diag&&std::strcmp(diag,"1")==0&&w.lastWin32!=0){
+  message+=":win32=";
+  message+=std::to_string(w.lastWin32);
+ }
+ return message;
+}
 // Native protocol v1 preface establishes the client's pipe security context
 // before impersonation. It is not authentication; kernel attestation follows.
 // Both ends are pinned to the same addon hash. Old/malformed peers fail closed.
@@ -186,44 +207,81 @@ static void pipePreface(HANDLE pipe,bool server,DWORD timeout,HANDLE stop=nullpt
  }
  require(transferred==sizeof(bytes)&&(!server||std::memcmp(bytes,expected,sizeof(bytes))==0));
 }
-static void execute(napi_env,void* data){auto w=static_cast<Work*>(data);HANDLE pipe=INVALID_HANDLE_VALUE;try{
+static void execute(napi_env,void* data){auto w=static_cast<Work*>(data);HANDLE pipe=INVALID_HANDLE_VALUE;bool accepted=false;try{
  if(w->listener){
   auto l=w->listener;pipe=l->pending;Handle event(CreateEventW(nullptr,TRUE,FALSE,nullptr));require(event.h!=nullptr);OVERLAPPED ov{};ov.hEvent=event.h;
+  w->stage="ACCEPT_WAIT";
   BOOL connected=ConnectNamedPipe(pipe,&ov);DWORD error=connected?ERROR_SUCCESS:GetLastError();
   if(!connected&&error==ERROR_IO_PENDING){HANDLE events[]{event.h,l->stop};DWORD result=WaitForMultipleObjects(2,events,FALSE,w->timeout);DWORD bytes;
-   if(result!=WAIT_OBJECT_0){CancelIoEx(pipe,&ov);GetOverlappedResult(pipe,&ov,&bytes,TRUE);throw std::runtime_error("WINDOWS_NATIVE_PIPE_REJECTED");}
+   if(result!=WAIT_OBJECT_0){w->lastWin32=result==WAIT_TIMEOUT?ERROR_TIMEOUT:GetLastError();CancelIoEx(pipe,&ov);GetOverlappedResult(pipe,&ov,&bytes,TRUE);throw std::runtime_error("WINDOWS_NATIVE_PIPE_REJECTED");}
    require(GetOverlappedResult(pipe,&ov,&bytes,FALSE));
   }else require(connected||error==ERROR_PIPE_CONNECTED);
+  accepted=true;
   // Hold the namespace continuously: create the next instance BEFORE handing
   // ownership of the accepted instance to libuv or closing an invalid peer.
-  pipePreface(pipe,true,w->timeout,l->stop);
-  peerIdentity(pipe,true,l->p);Handle next(makePipe(l->p,false));
+  w->stage="ACCEPT_PREFACE";pipePreface(pipe,true,w->timeout,l->stop);
+  w->stage="ACCEPT_PEER";peerIdentity(pipe,true,l->p);Handle next(makePipe(l->p,false));
   {std::lock_guard<std::mutex> lock(l->mutex);require(!l->closed);l->pending=next.h;next.h=INVALID_HANDLE_VALUE;}
   w->result=connection(pipe,true,l->p);pipe=INVALID_HANDLE_VALUE;
  }else{
-  w->stage="DESKTOP_SELF_IDENTITY";Identity self=identity(GetCurrentProcessId());require(self.sid==w->p.recipient&&self.logon==w->p.logon&&self.session==w->p.session);
+  w->stage="DESKTOP_SELF_IDENTITY";Identity self=identity(GetCurrentProcessId());
+  if(!(self.sid==w->p.recipient&&self.logon==w->p.logon&&self.session==w->p.session)){
+   // Match bits only — never emit SID/logon text from native rejects.
+   const char* diag=std::getenv("CAMACHO_NATIVE_PIPE_DIAGNOSTICS");
+   if(diag&&std::strcmp(diag,"1")==0){
+    w->rejectDetail="WINDOWS_NATIVE_PIPE_REJECTED:DESKTOP_SELF_IDENTITY";
+    w->rejectDetail+=":sid_ok=";w->rejectDetail+=(self.sid==w->p.recipient)?"1":"0";
+    w->rejectDetail+=":logon_ok=";w->rejectDetail+=(self.logon==w->p.logon)?"1":"0";
+    w->rejectDetail+=":session_ok=";w->rejectDetail+=(self.session==w->p.session)?"1":"0";
+    w->rejectDetail+=":session_eff=";w->rejectDetail+=std::to_string(self.session);
+    w->rejectDetail+=":session_exp=";w->rejectDetail+=std::to_string(w->p.session);
+   }
+   require(false);
+  }
   ULONGLONG until=GetTickCount64()+w->timeout;
   w->stage="DESKTOP_PIPE_OPEN";
-  do{pipe=CreateFileW(w->p.endpoint.c_str(),FILE_READ_DATA|FILE_WRITE_DATA|FILE_READ_ATTRIBUTES|FILE_WRITE_ATTRIBUTES|READ_CONTROL|SYNCHRONIZE,0,nullptr,OPEN_EXISTING,FILE_FLAG_OVERLAPPED|SECURITY_SQOS_PRESENT|SECURITY_IDENTIFICATION,nullptr);
-   if(pipe!=INVALID_HANDLE_VALUE)break;require(GetLastError()==ERROR_PIPE_BUSY&&GetTickCount64()<until);WaitNamedPipeW(w->p.endpoint.c_str(),100);
+  // Retry both PIPE_BUSY and FILE_NOT_FOUND: the service accept loop uses a
+  // short overlapped wait and briefly leaves no listening instance between
+  // cancel and the next ConnectNamedPipe. Treating FILE_NOT_FOUND as fatal
+  // made Desktop fail while the pipe namespace was otherwise healthy.
+  do{
+   pipe=CreateFileW(w->p.endpoint.c_str(),FILE_READ_DATA|FILE_WRITE_DATA|FILE_READ_ATTRIBUTES|FILE_WRITE_ATTRIBUTES|READ_CONTROL|SYNCHRONIZE,0,nullptr,OPEN_EXISTING,FILE_FLAG_OVERLAPPED|SECURITY_SQOS_PRESENT|SECURITY_IDENTIFICATION,nullptr);
+   if(pipe!=INVALID_HANDLE_VALUE)break;
+   w->lastWin32=GetLastError();
+   require((w->lastWin32==ERROR_PIPE_BUSY||w->lastWin32==ERROR_FILE_NOT_FOUND)&&GetTickCount64()<until);
+   WaitNamedPipeW(w->p.endpoint.c_str(),100);
   }while(true);
   w->stage="DESKTOP_PREFACE";pipePreface(pipe,false,w->timeout);
   w->stage="DESKTOP_SERVER_ATTESTATION";w->result=connection(pipe,false,w->p,&w->stage);pipe=INVALID_HANDLE_VALUE;
  }
- }catch(...){w->failed=true;if(pipe!=INVALID_HANDLE_VALUE){if(w->listener&&w->listener->pending==pipe)DisconnectNamedPipe(pipe);else CloseHandle(pipe);}}
+ }catch(...){
+  w->failed=true;
+  if(pipe!=INVALID_HANDLE_VALUE){
+   // Never DisconnectNamedPipe a listening instance that never accepted a client:
+   // that races Desktop CreateFile into ERROR_FILE_NOT_FOUND between accept cycles.
+   if(w->listener&&w->listener->pending==pipe){if(accepted)DisconnectNamedPipe(pipe);}
+   else CloseHandle(pipe);
+  }
+ }
  if(w->listener){auto l=w->listener;std::lock_guard<std::mutex>lock(l->mutex);l->busy=false;if(l->closed&&l->pending!=INVALID_HANDLE_VALUE){CloseHandle(l->pending);l->pending=INVALID_HANDLE_VALUE;}}
 }
 static void complete(napi_env e,napi_status status,void* data){std::unique_ptr<Work>w(static_cast<Work*>(data));try{
- if(status!=napi_ok||w->failed||!w->result)throw std::runtime_error("WINDOWS_NATIVE_PIPE_REJECTED");
+ if(status!=napi_ok||w->failed||!w->result)throw std::runtime_error(rejectMessage(*w));
  check(napi_resolve_deferred(e,w->deferred,wrap(e,std::move(w->result))));
- }catch(...){napi_value message,error;napi_create_string_utf8(e,(((std::getenv("GITHUB_ACTIONS")&&std::strcmp(std::getenv("GITHUB_ACTIONS"),"true")==0)&&(std::getenv("CAMACHO_NATIVE_G1_DIAGNOSTICS")&&std::strcmp(std::getenv("CAMACHO_NATIVE_G1_DIAGNOSTICS"),"1")==0))?w->stage:"WINDOWS_NATIVE_PIPE_REJECTED"),NAPI_AUTO_LENGTH,&message);napi_create_error(e,nullptr,message,&error);napi_reject_deferred(e,w->deferred,error);}
-
+ }catch(...){
+  napi_value message,error;
+  // Prefer structured stage message; fall back keeps prior generic contract.
+  const std::string text=w->failed||status!=napi_ok||!w->result?rejectMessage(*w):std::string("WINDOWS_NATIVE_PIPE_REJECTED");
+  napi_create_string_utf8(e,text.c_str(),NAPI_AUTO_LENGTH,&message);
+  napi_create_error(e,nullptr,message,&error);
+  napi_reject_deferred(e,w->deferred,error);
+ }
 }
 static napi_value async(napi_env e,std::unique_ptr<Work>w){napi_value promise,name;check(napi_create_promise(e,&w->deferred,&promise));check(napi_create_string_utf8(e,"windows-pipe",NAPI_AUTO_LENGTH,&name));check(napi_create_async_work(e,nullptr,name,execute,complete,w.get(),&w->work));check(napi_queue_async_work(e,w->work));w->queued=true;w.release();return promise;}
-static napi_value Accept(napi_env e,napi_callback_info info){try{size_t n=2;napi_value a[2];check(napi_get_cb_info(e,info,&n,a,nullptr,nullptr));require(n==2);auto w=std::make_unique<Work>();w->env=e;napi_value handle;check(napi_get_named_property(e,a[0],"handle",&handle));w->listener=ext<Listener>(e,handle);w->timeout=num(e,a[1]);require(w->timeout>=10&&w->timeout<=5000);
- {std::lock_guard<std::mutex>lock(w->listener->mutex);require(!w->listener->closed&&!w->listener->busy);w->listener->busy=true;w->claimed=true;}
- check(napi_create_reference(e,a[0],1,&w->ref));return async(e,std::move(w));}catch(...){return reject(e);}}
-static napi_value Connect(napi_env e,napi_callback_info info){try{size_t n=6;napi_value a[6];check(napi_get_cb_info(e,info,&n,a,nullptr,nullptr));require(n==6);auto w=std::make_unique<Work>();w->env=e;w->p=policy(e,a);w->timeout=num(e,a[5]);require(w->timeout>=10&&w->timeout<=5000);return async(e,std::move(w));}catch(...){return reject(e);}}
+static napi_value Accept(napi_env e,napi_callback_info info){const char* stage="ACCEPT_ARGS";try{size_t n=2;napi_value a[2];check(napi_get_cb_info(e,info,&n,a,nullptr,nullptr));require(n==2);auto w=std::make_unique<Work>();w->env=e;stage="ACCEPT_TIMEOUT_POLICY";napi_value handle;check(napi_get_named_property(e,a[0],"handle",&handle));w->listener=ext<Listener>(e,handle);w->timeout=num(e,a[1]);require(w->timeout>=kNativePipeTimeoutMinMs&&w->timeout<=kNativePipeTimeoutMaxMs);
+ stage="ACCEPT_BUSY";{std::lock_guard<std::mutex>lock(w->listener->mutex);require(!w->listener->closed&&!w->listener->busy);w->listener->busy=true;w->claimed=true;}
+ check(napi_create_reference(e,a[0],1,&w->ref));return async(e,std::move(w));}catch(...){return rejectStage(e,stage);}}
+static napi_value Connect(napi_env e,napi_callback_info info){const char* stage="CONNECT_ARGS";try{size_t n=6;napi_value a[6];check(napi_get_cb_info(e,info,&n,a,nullptr,nullptr));require(n==6);auto w=std::make_unique<Work>();w->env=e;stage="CONNECT_TIMEOUT_POLICY";w->p=policy(e,a);w->timeout=num(e,a[5]);require(w->timeout>=kNativePipeTimeoutMinMs&&w->timeout<=kNativePipeTimeoutMaxMs);return async(e,std::move(w));}catch(...){return rejectStage(e,stage);}}
 static napi_value Stop(napi_env e,napi_callback_info info){try{size_t n=1;napi_value a;check(napi_get_cb_info(e,info,&n,&a,nullptr,nullptr));require(n==1);napi_value handle;check(napi_get_named_property(e,a,"handle",&handle));auto l=ext<Listener>(e,handle);std::lock_guard<std::mutex>lock(l->mutex);l->closed=true;SetEvent(l->stop);if(!l->busy&&l->pending!=INVALID_HANDLE_VALUE){CloseHandle(l->pending);l->pending=INVALID_HANDLE_VALUE;}return undefined(e);}catch(...){return reject(e);}}
 static napi_value Adopt(napi_env e,napi_callback_info info){try{size_t n=1;napi_value a;check(napi_get_cb_info(e,info,&n,&a,nullptr,nullptr));require(n==1);auto c=ext<Connection>(e,a);require(!c->closed&&!c->adopted);if(c->fd<=2){closeFd(c->fd);c->fd=-1;}c->adopted=true;return undefined(e);}catch(...){return reject(e);}}
 static napi_value Release(napi_env e,napi_callback_info info){try{size_t n=1;napi_value a;check(napi_get_cb_info(e,info,&n,&a,nullptr,nullptr));require(n==1);ext<Connection>(e,a)->release();return undefined(e);}catch(...){return reject(e);}}

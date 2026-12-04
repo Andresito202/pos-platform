@@ -156,9 +156,16 @@ export function handoffNative(input:Readonly<Record<string,unknown>>):string{
   if(process.platform!=="win32")throw Error("WINDOWS_HANDOFF_REQUIRED");
   const value=JSON.stringify(input);
   if(Buffer.byteLength(value)>262144)throw Error("HANDOFF_NATIVE_INPUT_LIMIT");
+  // Lab VMs under ACL/hash verify load often exceed 15s for the first PowerShell
+  // cold start (module import). A short timeout surfaces as HANDOFF_NATIVE_REJECTED
+  // and aborts physical certification before native ACL checks run.
   const r=spawnSync("powershell.exe",["-NoLogo","-NoProfile","-NonInteractive","-Command",script],
-    {input:value,encoding:"utf8",windowsHide:true,maxBuffer:12*1024*1024,timeout:15000});
-  if(r.error||r.status!==0)throw Error("HANDOFF_NATIVE_REJECTED");
+    {input:value,encoding:"utf8",windowsHide:true,maxBuffer:12*1024*1024,timeout:120000});
+  if(r.error||r.status!==0){
+    const detail=[r.error?.message,r.stderr?.toString().trim(),r.status!=null?`status=${r.status}`:""]
+      .filter(Boolean).join(" | ").slice(0,500);
+    throw Error(detail?`HANDOFF_NATIVE_REJECTED:${detail}`:"HANDOFF_NATIVE_REJECTED");
+  }
   return r.stdout.trim();
 }
 export interface WindowsHandoffIdentity{sid:string;logonSid:string;sessionId:number;interactive:boolean;service:boolean}

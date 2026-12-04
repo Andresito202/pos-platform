@@ -14,7 +14,7 @@ function Assert-SafePath([string]$path) {
   }
   $segments = $path -split '\\'
   if (@($segments | Where-Object {
-    $_ -match '^(?i:lab-data|\.lab-state|preprod|camachoposcmlab|design-review-runtime)$'
+    $_ -match '^(?i:lab-data|\.lab-state|preprod|camachoposscmlab|camachoposcmlab|design-review-runtime)$'
   }).Count -gt 0) { Deny 'SCM_RECOVERY_NONCOMMERCIAL_PATH_REJECTED' }
   $cursor = $path
   while ($cursor) {

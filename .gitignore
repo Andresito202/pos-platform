@@ -45,3 +45,11 @@ playwright-report/
 
 # Generated web build cache must never be tracked.
 .next/
+
+# SCM laboratory artifacts (never commit provisions, DPAPI, or native lab copies).
+**/CamachoPosScmLab/
+**/*.dpapi.json
+**/scm-lab-certify-report.json
+**/service-physical.json
+**/service-enrollment.json
+
