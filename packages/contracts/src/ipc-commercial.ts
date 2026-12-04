@@ -1751,6 +1751,7 @@ export const AdminMetricsGetRequestSchema = createRequestEnvelopeSchema(
 
 export const AdminMetricsGetResultSchema = z.strictObject({
   outcome: z.literal("AVAILABLE"),
+  reporting_scope: z.strictObject({ company_id: UuidSchema, branch_id: UuidSchema }).optional(),
   /** Historical cumulative COMPLETED sales in the installation branch scope. */
   sales_completed_count: z.number().int().nonnegative().nullable(),
   sales_completed_amount: NonNegativeScale6Schema.nullable(),
@@ -1826,13 +1827,13 @@ export const AuditEventListRequestSchema = createRequestEnvelopeSchema(
 export const AuditEventListItemSchema = z.strictObject({
   sequence: z.number().int().positive(),
   actor_type: z.enum(["USER", "DEVICE", "SYSTEM"]),
-  actor_id: UuidSchema.nullable(),
-  session_id: UuidSchema,
+  actor_id: UuidSchema.nullable().optional(),
+  session_id: UuidSchema.optional(),
   action_code: StableCodeSchema,
   resource_type: StableCodeSchema,
-  resource_id: UuidSchema.nullable(),
-  correlation_id: UuidSchema,
-  causation_id: UuidSchema.nullable(),
+  resource_id: UuidSchema.nullable().optional(),
+  correlation_id: UuidSchema.optional(),
+  causation_id: UuidSchema.nullable().optional(),
   reason_code: StableCodeSchema.nullable(),
   created_at: UtcDateTimeSchema,
 });

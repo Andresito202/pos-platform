@@ -45,6 +45,7 @@ export function ReportExportPanel(): React.JSX.Element {
       if (available.length === 0) throw Error("REPORT_UNAVAILABLE");
       const table = [
         ["Alcance", "Instalación y sucursal local"],
+        ...(parsed.data.reporting_scope ? [["Empresa", parsed.data.reporting_scope.company_id], ["Sucursal", parsed.data.reporting_scope.branch_id]] : []),
         ["Zona horaria", parsed.data.metrics_period_timezone],
         ["Fecha comercial", parsed.data.metrics_business_date],
         ["Indicador", "Periodo", "Unidad", "Valor"],
@@ -77,6 +78,7 @@ export function ReportExportPanel(): React.JSX.Element {
       {!busy && !error && rows.length === 0 && <p role="status">No hay indicadores autorizados para consultar.</p>}
       {!error && rows.length > 0 && (
         <div className="pos-admin-surface">
+          {metrics.reporting_scope && <p>Empresa {metrics.reporting_scope.company_id} · Sucursal {metrics.reporting_scope.branch_id}</p>}
           <p>Fecha comercial {metrics.metrics_business_date} · {metrics.metrics_period_timezone}</p>
           <div className="pos-admin-audit-table">
             <table>

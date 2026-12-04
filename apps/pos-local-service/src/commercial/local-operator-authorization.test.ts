@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
-import { CanonicalPermission, CatalogFoodPolicyUpsertRequestSchema, CatalogFoodPolicyUpsertResponseSchema, LicenseSectorEntitlement, AuthorizationCapabilitiesGetResponseSchema, CatalogProductRegisterRequestSchema, CustomerRegisterRequestSchema, InventoryStockReceiveRequestSchema, InventoryStockAdjustRequestSchema, CashShiftOpenRequestSchema, CashShiftCloseRequestSchema, PaymentRegisterCashRequestSchema } from "@pos-platform/contracts";
+import { AuditEventListRequestSchema, AuditEventListResponseSchema, CanonicalPermission, CatalogFoodPolicyUpsertRequestSchema, CatalogFoodPolicyUpsertResponseSchema, LicenseSectorEntitlement, AuthorizationCapabilitiesGetResponseSchema, CatalogProductRegisterRequestSchema, CustomerRegisterRequestSchema, InventoryStockReceiveRequestSchema, InventoryStockAdjustRequestSchema, CashShiftOpenRequestSchema, CashShiftCloseRequestSchema, PaymentRegisterCashRequestSchema } from "@pos-platform/contracts";
 import type { ServiceConfig } from "../config.js";
 import type { CommercialComponent } from "./commercial-component.js";
 import { CommercialRequestHandler } from "./commercial-request-handler.js";
@@ -41,6 +41,7 @@ function setup(role: LocalOperator["role"], now: () => number = Date.now, foodLi
     registerCustomer: new RegisterCustomerUseCase(null as never),
     receiveStock: new ReceiveStockUseCase(null as never),
     adjustStock: new AdjustStockUseCase(null as never),
+    localAudit: { list: () => [] },
     bindings:{resolve:(_id:string)=>null},
     // Real use case must reject before any store access. A permission regression
     // reaches these absent stores and fails this test instead of writing data.
@@ -286,3 +287,20 @@ describe("local operator backend authorization",()=>{
   });
 });
 
+
+describe("local audit read authority", () => {
+  it.each([
+    ["CAJERO", "cajero.local", "UNAUTHORIZED"], ["SUPERVISOR", "supervisor.local", "UNAUTHORIZED"],
+    ["SUPERADMINISTRADOR", "superadmin.local", "FOUND"], ["ADMINISTRADOR", "admin.local", "FOUND"],
+  ] as const)("evaluates %s on every connection", async (role, username, expected) => {
+    const { sessions, handler } = setup(role);
+    const request = AuditEventListRequestSchema.parse({ protocol_version: "1.0.0", message_type: "audit.event.list",
+      request_id: randomUUID(), correlation_id: randomUUID(), payload_schema_version: "1.0.0",
+      payload: {query: "", action_code: null, resource_type: null, actor_type: null, from: null, to: null, limit: 25, offset: 0} });
+    await sessions.login("audit-reader", username, "valid");
+    const response = AuditEventListResponseSchema.parse(handler.handle(request, "audit-reader"));
+    expect(response.result?.outcome).toBe(expected);
+    const unbound = AuditEventListResponseSchema.parse(handler.handle(request, "separate-connection"));
+    expect(unbound.result?.outcome).toBe("UNAUTHORIZED");
+  });
+});

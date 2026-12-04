@@ -52,11 +52,18 @@ let dataDirectory: string;
 let service: ChildProcessWithoutNullStreams;
 let app: ElectronApplication;
 let sessionAssertion: unknown;
+let cashierAssertion: unknown;
+let supervisorAssertion: unknown;
+let otherBranchAssertion: unknown;
+let clientEnvironment: Record<string, string>;
 
 /** Espera a que el servicio anuncie que está listo y devuelve lo que publica. */
 function waitForService(child: ChildProcessWithoutNullStreams): Promise<{
   endpoint: string;
   sessionAssertion: unknown;
+  cashierAssertion: unknown;
+  supervisorAssertion: unknown;
+  otherBranchAssertion: unknown;
 }> {
   return new Promise((resolve, reject) => {
     let buffered = "";
@@ -66,7 +73,7 @@ function waitForService(child: ChildProcessWithoutNullStreams): Promise<{
       const line = buffered.split("\n").find((candidate) => candidate.includes("\"ready\""));
       if (line !== undefined) {
         clearTimeout(timer);
-        resolve(JSON.parse(line) as { endpoint: string; sessionAssertion: unknown });
+        resolve(JSON.parse(line) as { endpoint: string; sessionAssertion: unknown; cashierAssertion: unknown; supervisorAssertion: unknown; otherBranchAssertion: unknown });
       }
     });
     child.stderr.on("data", (chunk: Buffer) => { process.stderr.write(chunk); });
@@ -75,6 +82,24 @@ function waitForService(child: ChildProcessWithoutNullStreams): Promise<{
       reject(new Error(`the local service exited early with code ${String(code)}`));
     });
   });
+}
+
+function launchDesktop(profile: string) {
+  return electron.launch({
+    args: [...(process.platform === "linux" ? ["--no-sandbox"] : []), "--user-data-dir=" + join(dataDirectory, profile), join(here, "real-channel-entry.mjs")],
+    executablePath, env: clientEnvironment,
+  });
+}
+
+async function activateOperator(desktop: ElectronApplication, assertion: unknown) {
+  const page = await desktop.firstWindow();
+  const status = await page.evaluate(async (session) => {
+    const ipc = (globalThis as unknown as { posService: Record<string, (request: unknown) => Promise<{status: string}>> }).posService;
+    return (await ipc["session.activate"]!({protocol_version: "1.0.0", message_type: "session.activate", request_id: crypto.randomUUID(), correlation_id: crypto.randomUUID(), payload_schema_version: "1.0.0", payload: { session_assertion: session }})).status;
+  }, assertion);
+  expect(status).toBe("SUCCEEDED");
+  await page.reload();
+  return page;
 }
 
 test.beforeAll(async () => {
@@ -111,21 +136,21 @@ test.beforeAll(async () => {
 
   const ready = await waitForService(service);
   sessionAssertion = ready.sessionAssertion;
+  cashierAssertion = ready.cashierAssertion;
+  supervisorAssertion = ready.supervisorAssertion;
+  otherBranchAssertion = ready.otherBranchAssertion;
 
   const electronEnvironment = Object.fromEntries(Object.entries(process.env).filter(
     (entry): entry is [string, string] => entry[1] !== undefined && entry[0] !== "ELECTRON_RUN_AS_NODE",
   ));
-  app = await electron.launch({
-    args: [...(process.platform === "linux" ? ["--no-sandbox"] : []), join(here, "real-channel-entry.mjs")],
-    executablePath,
-    env: {
-      ...electronEnvironment,
-      POS_E2E_CHANNEL_ENDPOINT: ready.endpoint,
-      POS_E2E_CHANNEL_SECRET: channelSecret,
-      POS_E2E_INSTALLATION_ID: INSTALLATION,
-      POS_E2E_DEVICE_ID: DEVICE,
-    },
-  });
+  clientEnvironment = {
+    ...electronEnvironment,
+    POS_E2E_CHANNEL_ENDPOINT: ready.endpoint,
+    POS_E2E_CHANNEL_SECRET: channelSecret,
+    POS_E2E_INSTALLATION_ID: INSTALLATION,
+    POS_E2E_DEVICE_ID: DEVICE,
+  };
+  app = await launchDesktop("cashier");
 });
 
 test.afterAll(async () => {
@@ -436,60 +461,114 @@ test("un cajero vende de verdad: Electron real → canal real → servicio real"
  * comprueba aqui contra el servicio real, no contra un doble.
  */
 test("Caja cobra en dos transferencias con aprobación manual y saldo persistido", async () => {
-  const page = await app.firstWindow();
+  const cashier = await launchDesktop("transfer-cashier");
+  try {
+    const page = await activateOperator(cashier, cashierAssertion);
 
-  // Turno nuevo sobre la misma caja, que el cierre anterior libero.
-  await page.getByRole("button", { name: "Caja y ventas", exact: true }).click();
-  await page.getByTestId("reset-button").click();
-  await page.getByTestId("cash-register-input").fill(REGISTER);
-  await page.getByTestId("opening-amount-input").fill("0");
-  await page.getByTestId("open-shift-button").click();
-  await expect(page.getByTestId("shift-open")).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId("shift-close-result")).toHaveCount(0);
+    // Turno nuevo sobre la misma caja, que el cierre anterior libero.
+    await page.getByRole("button", { name: "Caja y ventas", exact: true }).click();
 
-  await page.getByTestId("barcode-input").fill(BARCODE);
-  await page.getByTestId("find-item-button").click();
-  await expect(page.getByTestId("quantity-input")).toBeVisible({ timeout: 15_000 });
-  await page.getByTestId("quantity-input").fill("1");
-  await page.getByTestId("add-item-button").click();
-  await page.getByTestId("create-sale-button").click();
-  await expect(page.getByTestId("sale-created")).toBeVisible({ timeout: 15_000 });
+    await page.getByTestId("cash-register-input").fill(REGISTER);
+    await page.getByTestId("opening-amount-input").fill("0");
+    await page.getByTestId("open-shift-button").click();
+    await expect(page.getByTestId("shift-open")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("shift-close-result")).toHaveCount(0);
 
-  const payable = (await page.getByTestId("payable-amount").textContent())!.trim();
-  const [pesos, micros] = payable.split(".");
-  const remainder = `${BigInt(pesos!) - 1n}.${micros}`;
-  await page.getByLabel("Importe de la transferencia").fill("1");
-  await page.getByLabel("Canal de la transferencia").selectOption("NEQUI");
-  await page.getByLabel("Referencia del comprobante").fill(randomUUID());
-  await page.getByTestId("register-transfer-button").click();
-  await expect(page.getByTestId("transfer-pending")).toBeVisible();
-  await expect(page.getByTestId("transfer-status")).toHaveText("CREATED");
-  await expect(page.getByTestId("transfer-expected-amount")).toHaveText("1.000000");
-  await expect(page.getByTestId("register-transfer-button")).toBeDisabled();
-  const first = await page.getByTestId("transfer-payment-id").textContent();
+    await page.getByTestId("barcode-input").fill(BARCODE);
+    await page.getByTestId("find-item-button").click();
+    await expect(page.getByTestId("quantity-input")).toBeVisible({ timeout: 15_000 });
+    await page.getByTestId("quantity-input").fill("1");
+    await page.getByTestId("add-item-button").click();
+    await page.getByLabel("Referencia del cliente en espera").fill("Transferencia de prueba");
+    await page.getByTestId("hold-cart").click();
+    await expect(page.getByTestId("cart-line")).toHaveCount(0);
+    await page.getByTestId("list-waiting").click();
+    await page.getByRole("button", { name: /Transferencia de prueba · 1 líneas/ }).click();
+    await expect(page.getByTestId("cart-line")).toHaveCount(1);
+    await page.getByTestId("create-sale-button").click();
+    await expect(page.getByTestId("sale-created")).toBeVisible({ timeout: 15_000 });
 
-  await page.getByTestId("confirm-transfer-button").click();
-  await expect(page.getByTestId("transfer-partial")).toBeVisible();
-  await page.getByRole("button", { name: "Actualizar estado de la transferencia" }).click();
-  await expect(page.getByTestId("payment-remaining")).toHaveText(remainder);
-  await expect(page.getByTestId("register-transfer-button")).toBeEnabled();
-  await page.screenshot({
-    path: test.info().outputPath("caja-transferencia-parcial.png"),
-    fullPage: true,
-  });
+    const payable = (await page.getByTestId("payable-amount").getAttribute("data-amount"))!;
+    const [pesos, micros] = payable.split(".");
+    const remainder = `${BigInt(pesos!) - 1n}.${micros}`;
+    await page.getByLabel("Importe de la transferencia").fill("1");
+    await page.getByLabel("Canal de la transferencia").selectOption("NEQUI");
+    await page.getByLabel("Referencia del comprobante").fill(randomUUID());
+    await page.getByTestId("register-transfer-button").click();
+    await expect(page.getByTestId("transfer-pending")).toBeVisible();
+    await expect(page.getByTestId("transfer-status")).toHaveText("CREATED");
+    await expect(page.getByTestId("transfer-expected-amount")).toHaveText("1.000000");
+    await expect(page.getByTestId("register-transfer-button")).toBeDisabled();
+    const first = await page.getByTestId("transfer-payment-id").textContent();
 
-  await page.getByLabel("Canal de la transferencia").selectOption("BREB");
-  await page.getByLabel("Referencia del comprobante").fill(randomUUID());
-  await page.getByTestId("register-transfer-button").click();
-  await expect(page.getByTestId("transfer-pending")).toBeVisible();
-  await expect(page.getByTestId("transfer-payment-id")).not.toHaveText(first!);
-  await expect(page.getByTestId("transfer-expected-amount")).toHaveText(remainder);
+    await expect(page.getByTestId("confirm-transfer-button")).toHaveCount(0);
+    const cashierApproval = await page.evaluate(async (paymentId) => {
+      type Receipt = { status: string; result: { outcome: string } };
+      const service = (globalThis as unknown as {
+        posService: Record<string, (request: unknown) => Promise<Receipt>>;
+      }).posService;
+      return service["payment.transfer.confirm"]!({
+        protocol_version: "1.0.0",
+        message_type: "payment.transfer.confirm",
+        request_id: crypto.randomUUID(),
+        correlation_id: crypto.randomUUID(),
+        payload_schema_version: "1.0.0",
+        operation_id: crypto.randomUUID(),
+        idempotency_key: "cashier-confirm:" + crypto.randomUUID(),
+        payload: { payment_id: paymentId, expected_version: 1 },
+      });
+    }, first!);
+    expect(cashierApproval).toMatchObject({ status: "REJECTED", result: { outcome: "UNAUTHORIZED" } });
+    const supervisor = await launchDesktop("supervisor");
+    try {
+      const review = await activateOperator(supervisor, supervisorAssertion);
+      await review.getByRole("button", { name: "Revisar transferencias", exact: true }).click();
+      const approve = async (paymentId: string) => {
+        await review.getByLabel("Referencia del pago").fill(paymentId);
+        await review.getByRole("button", { name: "Consultar transferencia" }).click();
+        await expect(review.locator('[data-transfer-status="pending"]')).toBeVisible();
+        await review.getByRole("button", { name: "Aprobar transferencia manualmente" }).click();
+        await expect(review.locator('[data-transfer-status="confirmed"]')).toBeVisible();
+      };
+      const outside = await launchDesktop("other-branch");
+      try {
+        const foreign = await activateOperator(outside, otherBranchAssertion);
+        const denied = await foreign.evaluate(async (paymentId) => {
+          const ipc = (globalThis as unknown as { posService: Record<string, (request: unknown) => Promise<{ result: { outcome: string } }>> }).posService;
+          const call = (operation: string, payload: object, mutation: boolean) => ipc[operation]!({ protocol_version: "1.0.0", message_type: operation, request_id: crypto.randomUUID(), correlation_id: crypto.randomUUID(), payload_schema_version: "1.0.0", ...(mutation ? { operation_id: crypto.randomUUID(), idempotency_key: "review:" + crypto.randomUUID() } : {}), payload });
+          const read = await call("payment.get", { payment_id: paymentId }, false);
+          const confirm = await call("payment.transfer.confirm", { payment_id: paymentId, expected_version: 1 }, true);
+          return [read.result.outcome, confirm.result.outcome];
+        }, first!);
+        expect(denied).toEqual(["UNAUTHORIZED", "UNAUTHORIZED"]);
+      } finally { await outside.close(); }
+      await approve(first!);
+      await page.getByRole("button", { name: "Actualizar estado de la transferencia" }).click();
+      await expect(page.getByTestId("payment-remaining")).toHaveAttribute("data-amount", remainder);
+      await expect(page.getByTestId("register-transfer-button")).toBeEnabled();
+      await page.screenshot({
+        path: test.info().outputPath("caja-transferencia-parcial.png"),
+        fullPage: true,
+      });
 
-  await page.getByTestId("confirm-transfer-button").click();
-  await expect(page.getByTestId("transfer-sale-completed")).toBeVisible();
-  await expect(page.getByTestId("transfer-confirmed-coverage")).toHaveText(payable);
-  await expect(page.getByTestId("payment-remaining")).toHaveText("0.000000");
-  await expect(page.getByTestId("sale-error")).toHaveCount(0);
+      await page.getByLabel("Canal de la transferencia").selectOption("BREB");
+      await page.getByLabel("Referencia del comprobante").fill(randomUUID());
+      await page.getByTestId("register-transfer-button").click();
+      await expect(page.getByTestId("transfer-pending")).toBeVisible();
+      await expect(page.getByTestId("transfer-payment-id")).not.toHaveText(first!);
+      await expect(page.getByTestId("transfer-expected-amount")).toHaveText(remainder);
+
+      await approve((await page.getByTestId("transfer-payment-id").textContent())!);
+      await page.getByRole("button", { name: "Actualizar estado de la transferencia" }).click();
+      await expect(page.getByTestId("payment-remaining")).toHaveText("$0");
+      await expect(page.getByTestId("sale-error")).toHaveCount(0);
+    } finally { await supervisor.close(); }
+    // Close the register with the same operator who opened it.
+    await page.getByTestId("counted-amount-input").fill("0");
+    await page.getByTestId("close-shift-button").click();
+    await expect(page.getByTestId("shift-close-result")).toBeVisible();
+    await expect(page.getByTestId("shift-closed")).toBeVisible();
+  } finally { await cashier.close(); }
 });
 
 /**
@@ -630,10 +709,11 @@ test("la emisión fiscal se dispara desde la pantalla y dice la verdad sobre por
   const code = `FISC-${randomUUID().slice(0, 8)}`;
   const barcode = `77055555${String(Date.now()).slice(-5)}`;
 
-  // El turno que dejó abierto la prueba anterior sigue sirviendo, y usarlo es
-  // lo que haría un cajero: no se abre un turno por factura. `reset` limpia la
-  // venta en curso, no el turno.
-  await page.getByTestId("reset-button").click();
+  // This session cannot inherit the distinct cashier's shift.
+  await expect(page.getByTestId("shift-closed")).toBeVisible();
+  await page.getByTestId("cash-register-input").fill(REGISTER);
+  await page.getByTestId("opening-amount-input").fill("0");
+  await page.getByTestId("open-shift-button").click();
   await expect(page.getByTestId("shift-open")).toBeVisible({ timeout: 15_000 });
 
   // Producto y existencia, tecleados en la pantalla.
@@ -747,8 +827,11 @@ test("Reportes consulta los agregados reales y exporta sin exponer métricas de 
     await expect.poll(() => existsSync(path) && readFileSync(path).byteLength > 0).toBe(true);
   }
 
+  await expect(panel.getByText(`Empresa ${COMPANY} · Sucursal ${BRANCH}`)).toBeVisible();
   const csvPath = test.info().outputPath("resumen-local.csv");
   await exportTo("Descargar CSV", csvPath);
+  expect(readFileSync(csvPath, "utf8")).toContain(COMPANY);
+  expect(readFileSync(csvPath, "utf8")).toContain(BRANCH);
   expect(readFileSync(csvPath, "utf8")).toMatch(/Ventas completadas;Acumulado;Cantidad;[1-9]/);
   const xlsxPath = test.info().outputPath("resumen-local.xlsx");
   await exportTo("Descargar Excel", xlsxPath);

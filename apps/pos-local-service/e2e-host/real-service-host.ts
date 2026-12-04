@@ -1,4 +1,5 @@
-import { createPublicKey, generateKeyPairSync, sign } from "node:crypto";
+import { LOCAL_OPERATOR_PERMISSIONS } from "../src/security/local-operator-development-bridge.js";
+import { createPublicKey, generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { LocalDatabase } from "@pos-platform/database-sqlite";
 import { LocalChannelAuthenticator, localChannelEndpoint } from "@pos-platform/local-channel";
 import {
@@ -78,7 +79,6 @@ const PERMISSIONS = [
   "REPORTING_SALES_AGGREGATE_READ",
   "CASH_SHIFT_CLOSE",
   "PAYMENTS_TRANSFER_REPORT",
-  "PAYMENTS_TRANSFER_CONFIRM",
   "PAYMENTS_PAYMENT_READ",
   // Anadidos con las pantallas de administracion: ajustar existencia y el
   // adquiriente no eran alcanzables desde el producto y por tanto no hacian
@@ -163,10 +163,10 @@ function seedFiscalRange(database: LocalDatabase): void {
   );
 }
 
-function authorizationClaims(): AuthorizationSnapshotClaims {
+function authorizationClaims(userId: string, branchId: string, permissions: readonly string[]): AuthorizationSnapshotClaims {
   return {
-    snapshot_id: "018f0000-0000-7000-8000-0000000000c0",
-    user_id: USER,
+    snapshot_id: randomUUID(),
+    user_id: userId,
     installation_id: INSTALLATION,
     device_id: DEVICE,
     sequence: 1,
@@ -176,23 +176,23 @@ function authorizationClaims(): AuthorizationSnapshotClaims {
       {
         tenant_id: TENANT,
         company_id: COMPANY,
-        branch_id: BRANCH,
+        branch_id: branchId,
         status: "ACTIVE",
         valid_from: "2026-09-01T00:00:00.000Z",
         valid_until: null,
         role_status: "ACTIVE",
-        permissions: PERMISSIONS.map((code) => ({ code, status: "ACTIVE" as const })),
+        permissions: permissions.map((code) => ({ code, status: "ACTIVE" as const })),
       },
     ],
     key_id: "AUTHZ_KEY_1",
   } as AuthorizationSnapshotClaims;
 }
 
-function sessionClaims(): SessionAssertionClaims {
+function sessionClaims(userId: string, sessionId: string, membershipId: string): SessionAssertionClaims {
   return {
-    session_id: SSA_SESSION,
-    user_id: USER,
-    tenant_membership_id: MEMBERSHIP,
+    session_id: sessionId,
+    user_id: userId,
+    tenant_membership_id: membershipId,
     installation_id: INSTALLATION,
     device_id: DEVICE,
     issued_at: "2026-09-03T00:00:00.000Z",
@@ -222,14 +222,19 @@ function seedRegister(database: LocalDatabase): void {
 async function main(): Promise<void> {
   const database = LocalDatabase.open({ dataDirectory: DATA_DIRECTORY });
 
-  new SqliteAuthorizationSnapshotStore(database, () => NOW).activate(
-    {
-      claims: authorizationClaims(),
-      signature: sign(null, unsignedAuthorizationSnapshotBytes(authorizationClaims()), keyPair.privateKey)
-        .toString("base64url"),
-    },
-    { userId: USER, installationId: INSTALLATION, deviceId: DEVICE },
-  );
+  const snapshots = new SqliteAuthorizationSnapshotStore(database, () => NOW);
+  function issueSession(userId: string, branchId: string, permissions: readonly string[], sessionId: string, membershipId: string) {
+    const claims = authorizationClaims(userId, branchId, permissions);
+    snapshots.activate({ claims, signature: sign(null, unsignedAuthorizationSnapshotBytes(claims), keyPair.privateKey).toString("base64url") },
+      { userId, installationId: INSTALLATION, deviceId: DEVICE });
+    const session = sessionClaims(userId, sessionId, membershipId);
+    return { claims: session, signature: sign(null, unsignedSessionAssertionBytes(session), keyPair.privateKey).toString("base64url") };
+  }
+  const sessionAssertion = issueSession(USER, BRANCH, PERMISSIONS, SSA_SESSION, MEMBERSHIP);
+  const cashierAssertion = issueSession(randomUUID(), BRANCH, LOCAL_OPERATOR_PERMISSIONS.CAJERO, randomUUID(), randomUUID());
+  const reviewPermissions = LOCAL_OPERATOR_PERMISSIONS.SUPERVISOR;
+  const supervisorAssertion = issueSession(randomUUID(), BRANCH, reviewPermissions, randomUUID(), randomUUID());
+  const otherBranchAssertion = issueSession(randomUUID(), randomUUID(), reviewPermissions, randomUUID(), randomUUID());
   seedRegister(database);
   seedFiscalRange(database);
 
@@ -348,15 +353,7 @@ async function main(): Promise<void> {
 
   await server.start();
 
-  const claims = sessionClaims();
-  process.stdout.write(`${JSON.stringify({
-    ready: true,
-    endpoint,
-    sessionAssertion: {
-      claims,
-      signature: sign(null, unsignedSessionAssertionBytes(claims), keyPair.privateKey).toString("base64url"),
-    },
-  })}\n`);
+  process.stdout.write(`${JSON.stringify({ ready: true, endpoint, sessionAssertion, cashierAssertion, supervisorAssertion, otherBranchAssertion })}\n`);
 
   const shutdown = (): void => {
     void (async () => {
