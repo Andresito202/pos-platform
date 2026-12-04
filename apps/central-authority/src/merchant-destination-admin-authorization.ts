@@ -12,6 +12,7 @@ export async function assertMerchantAdminDuringWrite(
    readonly tenantId:string;readonly tenantMembershipId:string;
  },companyId:string,
 ):Promise<void>{
+ await client.query('SELECT "authorization".lock_sas_sources_for_read()');
  const r=await client.query(`SELECT 1 FROM "authorization".user_role_assignments a
  JOIN "authorization".roles role ON role.id=a.role_id
    AND role.status='ACTIVE' AND role.scope_type='BUSINESS'
@@ -22,13 +23,14 @@ export async function assertMerchantAdminDuringWrite(
  JOIN identity.sessions s ON s.id=$1 AND s.user_id=$2 AND s.tenant_id=$3
    AND s.tenant_membership_id=$4 AND s.mfa_status='SATISFIED'
    AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
-   AND s.last_reauthenticated_at>clock_timestamp()-interval '10 minutes'
+   AND s.last_reauthenticated_at<=clock_timestamp()
+   AND s.last_reauthenticated_at>clock_timestamp()-interval '5 minutes'
  WHERE a.tenant_id=$3 AND a.tenant_membership_id=$4
    AND a.company_id=$5 AND a.branch_id IS NULL
    AND a.status='ACTIVE' AND a.revoked_at IS NULL
    AND a.valid_from<=clock_timestamp()
    AND (a.valid_until IS NULL OR a.valid_until>clock_timestamp())
- LIMIT 1 FOR SHARE OF a,role,m,s`,
+ LIMIT 1 FOR SHARE OF m,s`,
  [session.sessionId,session.userId,session.tenantId,session.tenantMembershipId,companyId]);
  if(r.rowCount!==1)throw Error("QR001_ADMIN_WRITE_REVOKED");
 }

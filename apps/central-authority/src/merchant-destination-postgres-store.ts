@@ -66,9 +66,9 @@ export class PostgresMerchantDestinationStore implements DestinationMutationStor
       begun=true;
       await client.query("SELECT set_config('app.tenant_id',$1,true)",[this.scope.tenantId]);
       await client.query("SELECT set_config('app.company_id',$1,true)",[this.scope.companyId]);
-      if(this.authorizeSensitiveWrite)await this.authorizeSensitiveWrite(client);
       await client.query("SET LOCAL lock_timeout = '5s'");
       await client.query("SET LOCAL statement_timeout = '10s'");
+      if(this.authorizeSensitiveWrite)await this.authorizeSensitiveWrite(client);
       const ensureScope=(tenantId:string,companyId:string):void=>{
         if(tenantId!==this.scope.tenantId||companyId!==this.scope.companyId)
           throw new Error("NOT_FOUND");
@@ -85,7 +85,7 @@ export class PostgresMerchantDestinationStore implements DestinationMutationStor
           if(record.qr_asset_id===null && record.qr_sha256!==null)throw new Error("QR_ASSET_MISMATCH");
           if(record.qr_asset_id!==null){
             const qr=await client.query(`SELECT sha256 FROM payments.merchant_qr_assets
-              WHERE tenant_id=$1 AND company_id=$2 AND id=$3 FOR SHARE`,
+              WHERE tenant_id=$1 AND company_id=$2 AND id=$3`,
               [record.tenant_id,record.company_id,record.qr_asset_id]);
             if(qr.rowCount!==1||qr.rows[0]?.sha256!==record.qr_sha256)
               throw new Error("QR_ASSET_MISMATCH");

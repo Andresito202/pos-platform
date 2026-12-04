@@ -16,7 +16,7 @@ function setup(companies:string[]=[company],recheckAllowed=true){
   query:vi.fn(async(sql:string,values?:unknown[])=>{
    statements.push({sql,...(values?{values}:{})});
    if(sql.includes("SELECT DISTINCT a.company_id"))return {rowCount:companies.length,rows:companies.map(company_id=>({company_id}))};
-   if(sql.includes("FOR SHARE OF a,role,m,s"))return {rowCount:companies.length===1&&recheckAllowed?1:0,rows:companies.length===1&&recheckAllowed?[{ok:true}]:[]};
+   if(sql.includes("FOR SHARE OF m,s"))return {rowCount:companies.length===1&&recheckAllowed?1:0,rows:companies.length===1&&recheckAllowed?[{ok:true}]:[]};
    return {rowCount:1,rows:[]};
   }),
  };
