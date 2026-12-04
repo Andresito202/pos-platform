@@ -479,10 +479,15 @@ test("Caja cobra en dos transferencias con aprobación manual y saldo persistido
   await expect(page.getByTestId("quantity-input")).toBeVisible({ timeout: 15_000 });
   await page.getByTestId("quantity-input").fill("1");
   await page.getByTestId("add-item-button").click();
+  await page.getByTestId("hold-cart").click();
+  await expect(page.getByTestId("cart-line")).toHaveCount(0);
+  await page.getByTestId("list-waiting").click();
+  await page.getByRole("button", { name: "undefined", exact: true }).click();
+  await expect(page.getByTestId("cart-line")).toHaveCount(1);
   await page.getByTestId("create-sale-button").click();
   await expect(page.getByTestId("sale-created")).toBeVisible({ timeout: 15_000 });
 
-  const payable = (await page.getByTestId("payable-amount").textContent())!.trim();
+  const payable = (await page.getByTestId("payable-amount").getAttribute("data-amount"))!;
   const [pesos, micros] = payable.split(".");
   const remainder = `${BigInt(pesos!) - 1n}.${micros}`;
   await page.getByLabel("Importe de la transferencia").fill("1");
@@ -521,7 +526,7 @@ test("Caja cobra en dos transferencias con aprobación manual y saldo persistido
   } finally { await outside.close(); }
   await approve(first!);
   await page.getByRole("button", { name: "Actualizar estado de la transferencia" }).click();
-  await expect(page.getByTestId("payment-remaining")).toHaveText(remainder);
+  await expect(page.getByTestId("payment-remaining")).toHaveAttribute("data-amount", remainder);
   await expect(page.getByTestId("register-transfer-button")).toBeEnabled();
   await page.screenshot({
     path: test.info().outputPath("caja-transferencia-parcial.png"),
@@ -537,7 +542,7 @@ test("Caja cobra en dos transferencias con aprobación manual y saldo persistido
 
   await approve((await page.getByTestId("transfer-payment-id").textContent())!);
   await page.getByRole("button", { name: "Actualizar estado de la transferencia" }).click();
-  await expect(page.getByTestId("payment-remaining")).toHaveText("0.000000");
+  await expect(page.getByTestId("payment-remaining")).toHaveText("$0");
   await expect(page.getByTestId("sale-error")).toHaveCount(0);
   } finally { await supervisor.close(); }
   } finally { await cashier.close(); }

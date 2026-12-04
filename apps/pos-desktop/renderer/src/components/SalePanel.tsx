@@ -411,11 +411,15 @@ export function SalePanel({ permissions }: { permissions?: ReadonlySet<string> }
           <div className="pos-payment-card-header">
             <div className="pos-payment-stat">
               <span>Total a pagar</span>
-              <strong data-testid="payable-amount" data-amount={sale.sale.payableAmount}>{sale.sale.payableAmount}</strong>
+              <strong data-testid="payable-amount" data-amount={sale.sale.payableAmount}>{formatScale6Display(sale.sale.payableAmount)}</strong>
+            </div>
+            <div className="pos-payment-stat">
+              <span>Abonado</span>
+              <strong data-testid="payment-covered" data-amount={confirmedCoverage ?? "0.000000"}>{formatScale6Display(confirmedCoverage ?? "0.000000")}</strong>
             </div>
             <div className="pos-payment-stat">
               <span>Pendiente</span>
-              <strong data-testid="payment-remaining">{remainingAmount ?? sale.sale.payableAmount}</strong>
+              <strong data-testid="payment-remaining" data-amount={remainingAmount ?? undefined}>{formatScale6Display(remainingAmount)}</strong>
             </div>
             {/* El identificador se muestra porque el cajero lo necesita para pedir
                 el recibo: el cliente vuelve con una duda y hay que recuperarla. */}
