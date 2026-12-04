@@ -3,7 +3,7 @@ import type {Pool,PoolClient} from "@pos-platform/database-postgres";
 import type {
   DestinationMutationStore, DestinationMutationTransaction, DestinationMutationEvent,
   MerchantDestinationRevision,
-} from "@pos-platform/domain";
+} from "@pos-platform/application";
 
 /**
  * QR-001 physical store for Central Payments migration 024.

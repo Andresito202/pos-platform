@@ -1,6 +1,6 @@
 import { createHash,verify, type KeyObject } from "node:crypto";
 import * as z from "zod";
-import { DestinationSnapshotSchema, type DestinationSnapshot, type DestinationProjectionScope } from "@pos-platform/domain";
+import { DestinationSnapshotSchema, type DestinationSnapshot, type DestinationProjectionScope } from "@pos-platform/application";
 import { canonicalJson } from "../channel/canonical-json.js";
 import type { TrustedClockGuard } from "./trusted-clock.js";
 

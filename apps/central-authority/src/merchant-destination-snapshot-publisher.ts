@@ -1,6 +1,6 @@
 import {sign,verify,createPublicKey,type KeyObject} from "node:crypto";
 import type {Pool,PoolClient} from "@pos-platform/database-postgres";
-import {CashierDestinationSchema,DestinationSnapshotSchema,type CashierDestination} from "@pos-platform/domain";
+import {CashierDestinationSchema,DestinationSnapshotSchema,type CashierDestination} from "@pos-platform/application";
 import {canonicalJson} from "@pos-platform/local-channel";
 import {validateOfficialQrPng} from "./merchant-destination-qr-asset.js";
 

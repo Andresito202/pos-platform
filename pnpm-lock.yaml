@@ -48,9 +48,6 @@ importers:
       '@pos-platform/device-trust':
         specifier: workspace:*
         version: link:../../packages/device-trust
-      '@pos-platform/domain':
-        specifier: workspace:*
-        version: link:../../packages/domain
       '@pos-platform/local-channel':
         specifier: workspace:*
         version: link:../../packages/local-channel
@@ -166,9 +163,6 @@ importers:
       '@pos-platform/device-trust':
         specifier: workspace:*
         version: link:../../packages/device-trust
-      '@pos-platform/domain':
-        specifier: workspace:*
-        version: link:../../packages/domain
       '@pos-platform/fiscal-adapters':
         specifier: workspace:*
         version: link:../../packages/fiscal-adapters

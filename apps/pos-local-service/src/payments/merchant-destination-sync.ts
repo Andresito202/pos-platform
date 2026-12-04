@@ -1,6 +1,6 @@
 import {uuidV7} from "@pos-platform/contracts";
 import type {KeyObject} from "node:crypto";
-import type {DestinationProjectionState,DestinationSnapshot} from "@pos-platform/domain";
+import type {DestinationProjectionState,DestinationSnapshot} from "@pos-platform/application";
 import type {RuntimeComponent} from "../lifecycle.js";
 import type {DeviceCredentialProvider} from "../sync/device-credential.js";
 import type {LocalDatabaseComponent} from "../local-database-component.js";

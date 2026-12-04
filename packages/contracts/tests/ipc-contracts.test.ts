@@ -5,6 +5,7 @@ import {
   CustomerRegisterRequestSchema,
   FiscalDocumentIssueRequestSchema,
   SaleCreateRequestSchema,
+  IpcRequestSchema,
   InventoryStockAdjustRequestSchema,
   InventoryStockReceiveRequestSchema,
   PaymentRegisterCashRequestSchema,
@@ -23,6 +24,11 @@ const metadata = {
 };
 
 describe("TECH-003 IPC contracts", () => {
+  it("recognizes the read-only merchant destination request on the shared channel", () => {
+    const request = { ...metadata, message_type: "payment.destination.get", payload: {} };
+    expect(IpcRequestSchema.safeParse(request).success).toBe(true);
+    expect(IpcRequestSchema.safeParse({ ...request, payload: { company_id: metadata.request_id } }).success).toBe(false);
+  });
   it("allowlists exact runtime status messages", () => {
     expect(RuntimeStatusRequestSchema.safeParse({ ...metadata, message_type: "runtime.status.get", payload: {} }).success).toBe(true);
     expect(RuntimeStatusRequestSchema.safeParse({ ...metadata, message_type: "shell.execute", payload: {} }).success).toBe(false);

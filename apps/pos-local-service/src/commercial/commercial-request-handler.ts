@@ -7,7 +7,7 @@ import {
   toRoleAssignments,
 } from "@pos-platform/application";
 import { CanonicalPermission, FISCAL_DOWNLOAD_MAX_BYTES, type ContractError, type ErrorCategory, type IpcRequest , LicenseSectorEntitlement} from "@pos-platform/contracts";
-import { visibleCompanyDestinations } from "@pos-platform/domain";
+import { visibleCompanyDestinations } from "@pos-platform/application";
 import type { FiscalCustomerResolution, FiscalDocumentType, FiscalEnvironment } from "@pos-platform/fiscal-adapters";
 import type { ServiceConfig } from "../config.js";
 import type { StoredAuthorizationSnapshot } from "../authorization/authorization-snapshot-store.js";

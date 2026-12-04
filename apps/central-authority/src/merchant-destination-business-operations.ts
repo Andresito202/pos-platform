@@ -1,6 +1,6 @@
 import type {Pool} from "@pos-platform/database-postgres";
 import {uuidV7} from "@pos-platform/contracts";
-import {MerchantDestinationCommands,MerchantDestinationDraftSchema,type MerchantDestinationRevision} from "@pos-platform/domain";
+import {MerchantDestinationCommands,MerchantDestinationDraftSchema,type MerchantDestinationRevision} from "@pos-platform/application";
 import {PostgresMerchantDestinationStore} from "./merchant-destination-postgres-store.js";
 import {PostgresMerchantQrAssetRepository} from "./merchant-destination-qr-asset-store.js";
 import {assertMerchantAdminDuringWrite} from "./merchant-destination-admin-authorization.js";

@@ -6,7 +6,7 @@ import {
   type DestinationProjectionScope,
   type DestinationProjectionState,
   type DestinationSnapshot,
-} from "@pos-platform/domain";
+} from "@pos-platform/application";
 
 interface Row { sequence: number; issued_at: string; expires_at: string; received_at: string; payload_json: string; }
 
