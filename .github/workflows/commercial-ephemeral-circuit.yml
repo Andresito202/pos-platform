@@ -37,7 +37,7 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     env:
-      CASH_BINDING_TEST_URL: postgres://postgres@127.0.0.1:55432/postgres
+      POSTGRES_TEST_URL: postgres://postgres@127.0.0.1:55432/postgres
     steps:
       - uses: actions/checkout@v4
         with:
@@ -62,8 +62,20 @@ jobs:
           pnpm --filter @pos-platform/pos-local-service exec vitest run \
             tests/bloque5-offline-sync-e2e.test.ts
       - name: PostgreSQL license acceptance bindings (postgres-033)
+        shell: bash
+        env:
+          TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: |
-          pnpm --filter @pos-platform/target-migrations exec vitest run \
+          set -euo pipefail
+          # Ephemeral CI server only. The original migration runner requires TLS;
+          # use an explicit test CA rather than weakening that invariant.
+          docker exec --user postgres "$TEST_POSTGRES_CONTAINER" openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/binding-test.key -out /tmp/binding-test.crt -days 1 -subj /CN=localhost -addext 'subjectAltName=IP:127.0.0.1,DNS:localhost'
+          docker exec --user postgres "$TEST_POSTGRES_CONTAINER" psql -qc "ALTER SYSTEM SET ssl_cert_file='/tmp/binding-test.crt'"
+          docker exec --user postgres "$TEST_POSTGRES_CONTAINER" psql -qc "ALTER SYSTEM SET ssl_key_file='/tmp/binding-test.key'"
+          docker exec --user postgres "$TEST_POSTGRES_CONTAINER" psql -qc "ALTER SYSTEM SET ssl='on'"
+          docker exec --user postgres "$TEST_POSTGRES_CONTAINER" psql -qc 'SELECT pg_reload_conf()'
+          docker cp "$TEST_POSTGRES_CONTAINER:/tmp/binding-test.crt" "$RUNNER_TEMP/binding-test-ca.crt"
+          CASH_BINDING_TEST_URL="${POSTGRES_TEST_URL}?sslmode=verify-full&sslrootcert=${RUNNER_TEMP}/binding-test-ca.crt" pnpm --filter @pos-platform/target-migrations exec vitest run \
             tests/postgres-033-bindings.test.ts --reporter=default --reporter=json \
             --outputFile.json="$RUNNER_TEMP/postgres-033.json"
           node -e '
