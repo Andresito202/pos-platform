@@ -18,10 +18,10 @@ describe("QR-001 atomic bank recipient authorization",()=>{
   await store.transaction(async()=>true);
   const timeout = sql.findIndex(query => query.includes("SET LOCAL lock_timeout"));
   const catalog = sql.findIndex(query => query.includes("lock_sas_sources_for_read"));
-  const session = sql.findIndex(query => query.includes("FOR SHARE OF m,s"));
+  const sessionLock = sql.findIndex(query => query.includes("FOR SHARE OF m,s"));
   expect(timeout).toBeGreaterThan(-1);
   expect(catalog).toBeGreaterThan(timeout);
-  expect(session).toBeGreaterThan(catalog);
+  expect(sessionLock).toBeGreaterThan(catalog);
   expect(sql.at(-1)).toBe("COMMIT");
  });
  it("rolls back before touching sensitive payments when role revoked",async()=>{
