@@ -150,26 +150,6 @@ try {
     }),
   );
 
-  const deviceTrustSecretStore = new EncryptedFileSecretStore(
-    securityDirectory,
-    keyProvider,
-    `device-trust:${config.installation_id}:${config.device_id}`,
-  );
-  const deviceTrustCredentialStore = new DeviceTrustCredentialStore(deviceTrustSecretStore);
-  let centralDeviceCredentials: DeviceCredentialProvider = new UnprovisionedDeviceCredentialProvider();
-  try {
-    if (deviceTrustSecretStore.has("device-identity") && deviceTrustCredentialStore.has()) {
-      centralDeviceCredentials = new EnrolledDeviceCredentialProvider(
-        DeviceIdentity.load(deviceTrustSecretStore),
-        deviceTrustCredentialStore,
-      );
-    }
-  } catch (error) {
-    logger.log("warn", "sync.device_credential_unavailable", {
-      reason: error instanceof Error ? error.message : "unknown error",
-    });
-  }
-
   const sessionTrustKeys = (() => {
     if (
       config.session_trust_environment === undefined
@@ -247,7 +227,7 @@ try {
       () => new SyncDispatcher(
         durableSync.store,
         new FetchCentralTransport(),
-        centralDeviceCredentials,
+        new UnprovisionedDeviceCredentialProvider(),
         centralBaseUrl,
         config.protocol_max,
       ),
@@ -289,9 +269,29 @@ try {
     if (security.protection !== "OS_BOUND" && process.env.NODE_ENV !== "test") {
       throw Error("QR001_OS_PROTECTED_DEVICE_REQUIRED");
     }
+    const deviceTrustSecretStore = new EncryptedFileSecretStore(
+      securityDirectory,
+      keyProvider,
+      `device-trust:${config.installation_id}:${config.device_id}`,
+    );
+    const deviceTrustCredentialStore = new DeviceTrustCredentialStore(deviceTrustSecretStore);
+    let qrDeviceCredentials: DeviceCredentialProvider = new UnprovisionedDeviceCredentialProvider();
+    try {
+      if (deviceTrustSecretStore.has("device-identity") && deviceTrustCredentialStore.has()) {
+        qrDeviceCredentials = new EnrolledDeviceCredentialProvider(
+          DeviceIdentity.load(deviceTrustSecretStore),
+          deviceTrustCredentialStore,
+        );
+      }
+    } catch (error) {
+      logger.log("warn", "qr001.device_credential_unavailable", {
+        reason: error instanceof Error ? error.message : "unknown error",
+      });
+    }
+
     components.push(new MerchantDestinationSyncComponent(
       localDatabase,
-      centralDeviceCredentials,
+      qrDeviceCredentials,
       {
         origin: config.central_base_url,
         tenantId: config.tenant_id,
