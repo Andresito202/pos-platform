@@ -4,9 +4,9 @@
   "packages": [
     {
       "name": "nodejs-lts",
-      "version": "24.22.3",
-      "sha256": "80edcc73db025db0baa09be27e3d65a16e6f2a72ab925f1873a1b808ab857c28",
-      "filename": "pool/main/n/nodejs-lts/nodejs-lts_24.22.3_aarch64.deb"
+      "version": "24.23.0",
+      "sha256": "28e23c835d723a70b75cfd3d530b4e4231c0e53c6d2ffa6426f77d0d9cb19b64",
+      "filename": "pool/main/n/nodejs-lts/nodejs-lts_24.23.0_aarch64.deb"
     },
     {
       "name": "libc++",

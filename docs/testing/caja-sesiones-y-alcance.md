@@ -5,3 +5,5 @@ La prueba `Caja cobra en dos transferencias con aprobación manual y saldo persi
 El total, el abonado confirmado y el saldo pendiente se presentan en COP. Los valores de transporte e idempotencia conservan escala seis. La misma venta de prueba pasa por guardar y recuperar el carrito antes del pago parcial y el cierre.
 
 La operación `audit.event.list` lee exclusivamente fecha, secuencia, códigos y clase de actor en `local_operation_audit`; el servicio fija empresa, sucursal y dispositivo y evalúa `AUDIT_EVENT_READ` para cada página. Los reportes identifican la empresa y la sucursal que fija ese mismo servicio, mantienen el alcance de instalación y conservan los grants de Reporting de Central. La exportación vuelve a comprobar los permisos en el servidor.
+
+El build Android reutiliza exclusivamente la [entrada ARM64 de Node.js ya revisada contra el índice firmado](https://github.com/Andresito202/pos-platform/actions/runs/47335305876/job/145049031082). El resto del lock, el keyring, el origen y los controles de firma permanecen iguales. No se incorpora funcionalidad QR.
