@@ -479,10 +479,11 @@ test("Caja cobra en dos transferencias con aprobación manual y saldo persistido
   await expect(page.getByTestId("quantity-input")).toBeVisible({ timeout: 15_000 });
   await page.getByTestId("quantity-input").fill("1");
   await page.getByTestId("add-item-button").click();
+  await page.getByLabel("Referencia del cliente en espera").fill("Transferencia de prueba");
   await page.getByTestId("hold-cart").click();
   await expect(page.getByTestId("cart-line")).toHaveCount(0);
   await page.getByTestId("list-waiting").click();
-  await page.getByRole("button", { name: "undefined", exact: true }).click();
+  await page.getByRole("button", { name: /Transferencia de prueba · 1 líneas/ }).click();
   await expect(page.getByTestId("cart-line")).toHaveCount(1);
   await page.getByTestId("create-sale-button").click();
   await expect(page.getByTestId("sale-created")).toBeVisible({ timeout: 15_000 });

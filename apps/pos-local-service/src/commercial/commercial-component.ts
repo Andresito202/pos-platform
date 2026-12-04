@@ -309,6 +309,7 @@ export class CommercialComponent implements RuntimeComponent {
   get getBakeryProductionTrace(): GetBakeryProductionTraceUseCase { return this.ready.getBakeryProductionTrace; }
   get addPresentation(): AddPresentationUseCase { return this.ready.addPresentation; }
   get upsertFoodPolicy(): UpsertFoodPolicyUseCase { return this.ready.upsertFoodPolicy; }
+  get auditDatabase() { return this.localDatabase.database; }
   get getAdminMetrics(): GetAdminMetricsUseCase { return this.ready.getAdminMetrics; }
   get waitingCarts(): SqliteWaitingCartStore { return this.ready.waitingCarts; }
   get getReceipt(): GetReceiptUseCase { return this.ready.getReceipt; }

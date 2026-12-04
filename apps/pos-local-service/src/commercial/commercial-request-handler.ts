@@ -31,7 +31,7 @@ type CommercialRequest = Extract<
       | "fiscal.document.issue" | "fiscal.document.list" | "fiscal.document.download" | "fiscal.numbering.sync"
       | "catalog.product.register" | "catalog.product.update" | "catalog.price.publish"
       | "catalog.media.put" | "catalog.media.clear" | "catalog.media.get"
-      | "catalog.item.find" | "catalog.item.get" | "catalog.item.list" | "admin.metrics.get"
+      | "catalog.item.find" | "catalog.item.get" | "catalog.item.list" | "admin.metrics.get" | "audit.event.list"
       | "inventory.stock.receive" | "inventory.stock.adjust" | "inventory.stock.get"
       | "inventory.batch.list" | "inventory.batch.status"
       | "inventory.conversion.rule.approve" | "inventory.conversion.execute"
@@ -266,6 +266,7 @@ export class CommercialRequestHandler {
       case "catalog.media.get": return this.getCatalogMedia(request, connectionId);
       case "catalog.item.find":
       case "catalog.item.get": return this.findCatalogItem(request, connectionId);
+      case "audit.event.list": return this.listAuditEvents(request, connectionId);
       case "admin.metrics.get": return this.getAdminMetrics(request, connectionId);
       case "catalog.item.list": return this.listCatalogItems(request, connectionId);
       case "inventory.stock.receive":
@@ -1353,6 +1354,28 @@ export class CommercialRequestHandler {
     return rejected(request, "UNAUTHORIZED", { outcome: "UNAUTHORIZED", ...empty });
   }
 
+  private listAuditEvents(request: Extract<CommercialRequest, { message_type: "audit.event.list" }>, connectionId: string): unknown {
+    const empty = { outcome: "UNAUTHORIZED", events: [], has_more: false };
+    const auth = this.authenticate(connectionId);
+    if ("rejection" in auth) return rejected(request, auth.rejection, empty);
+    const scope = this.scope();
+    const decision = evaluatePermission({ actor: createActor("USER", auth.identity.userId), permission: CanonicalPermission.AUDIT_EVENT_READ,
+      scope: createOperationScope(scope.tenantId, scope.companyId, scope.branchId), at: new Date(), assignments: toRoleAssignments(auth.snapshot.claims) });
+    if (!decision.allowed) return rejected(request, "UNAUTHORIZED", empty);
+    const filter = request.payload;
+    const rows = this.commercial.auditDatabase.native.prepare(
+      `SELECT sequence, actor_type, action_code, resource_type, reason_code, created_at FROM local_operation_audit
+       WHERE tenant_id=@tenant AND company_id=@company AND branch_id=@branch AND device_id=@device
+         AND (@action IS NULL OR action_code=@action) AND (@resource IS NULL OR resource_type=@resource)
+         AND (@actor IS NULL OR actor_type=@actor) AND (@start IS NULL OR created_at>=@start) AND (@end IS NULL OR created_at<=@end)
+         AND (instr(lower(action_code),lower(@query))>0 OR instr(lower(resource_type),lower(@query))>0)
+       ORDER BY sequence DESC LIMIT @limit OFFSET @offset`,
+    ).all({ tenant: scope.tenantId, company: scope.companyId, branch: scope.branchId, device: scope.deviceId,
+      action: filter.action_code, resource: filter.resource_type, actor: filter.actor_type, start: filter.from, end: filter.to,
+      query: filter.query, limit: filter.limit + 1, offset: filter.offset });
+    return succeeded(request, "FOUND", { outcome: "FOUND", events: rows.slice(0, filter.limit), has_more: rows.length > filter.limit });
+  }
+
   private getAdminMetrics(
     request: Extract<CommercialRequest, { message_type: "admin.metrics.get" }>,
     connectionId: string,
@@ -1391,6 +1414,7 @@ export class CommercialRequestHandler {
     return succeeded(request, "AVAILABLE", {
       outcome: "AVAILABLE",
       ...result.metrics,
+      reporting_scope: { company_id: this.config.company_id, branch_id: this.config.branch_id },
     });
   }
 

@@ -42,6 +42,7 @@ export const IPC_ALLOWED_CHANNELS = [
   "pos:catalog.item.find",
   "pos:catalog.item.get",
   "pos:catalog.item.list",
+  "pos:audit.event.list",
   "pos:admin.metrics.get",
   // Inventario — `MIGRATION_015`.
   "pos:inventory.stock.receive",
