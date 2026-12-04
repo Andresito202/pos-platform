@@ -48,6 +48,18 @@ function makeService() {
       status: "SUCCEEDED", result_code: "FOUND",
       result: { outcome: "FOUND", items: [], has_more: false },
     }),
+    "audit.event.list": vi.fn().mockResolvedValue({
+      status: "SUCCEEDED",
+      result_code: "FOUND",
+      result: {
+        outcome: "FOUND",
+        events: [{
+          sequence: 1, actor_type: "USER", action_code: "SALE_CREATED", resource_type: "SALE",
+          reason_code: null, created_at: "2026-11-08T00:00:00.000Z",
+        }],
+        has_more: true,
+      },
+    }),
     "cart.waiting.list": vi.fn().mockResolvedValue({
       status: "SUCCEEDED",
       result_code: "FOUND",
@@ -191,6 +203,12 @@ describe("App", () => {
       expect(screen.getByRole("button", { name: "Auditoría administrativa" })).toBeTruthy();
       expect(screen.getByTestId("admin-panel-audit")).toBeTruthy();
     });
+
+    expect(await screen.findByRole("cell", { name: "SALE_CREATED" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Siguiente" }));
+    await waitFor(() => expect(window.posService["audit.event.list"]).toHaveBeenLastCalledWith(
+      expect.objectContaining({ payload: expect.objectContaining({ offset: 25, limit: 25 }) }),
+    ));
 
     expect(screen.queryByRole("button", { name: "Catálogo" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Inventario" })).toBeNull();

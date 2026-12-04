@@ -30,7 +30,7 @@ Referencia de backlog: `REP-001` / `REP-002` / `REP-003` en `docs/product/backlo
 | Supervisor — transferencias | `TransferReviewPanel` | `payment.get`, `payment.transfer.confirm`, `payment.cancel` | Conectado |
 | Administrador — dashboard | `AdministrativeControlPanel` | `admin.metrics.get` | Conectado; ventas/caja/pagos agregados requieren grants REPORTING_* |
 | Administrador BUSINESS (browser) | `BusinessCashRegisterPanel` | HTTP Central BUSINESS | Conectado |
-| Superadministrador local — auditoría | `LocalAdministrativeAuditPanel` | Sin IPC cableado para `audit.event.list` | Estructura visual; sin filas inventadas |
+| Superadministrador local — auditoría | `LocalAdministrativeAuditPanel` | `audit.event.list`, con `AUDIT_EVENT_READ` | Lectura paginada de eventos de la instalación local, sin identificadores personales ni detalles internos |
 
 ## Datos ya existentes (almacenes)
 
@@ -59,7 +59,7 @@ Alcance real: **INSTALLATION_BRANCH**. No hay evidencia de inbox que importe hec
 
 | Mensaje | Uso previsto | Gap |
 |---|---|---|
-| `audit.event.list` | Lista append-only de auditoría local | No está en IPC/preload del desktop ni handler local en esta línea |
+| `audit.event.list` | Consulta del registro append-only de auditoría local | El servicio fija empresa, sucursal y dispositivo; no implica auditoría GLOBAL |
 | Agregados Reporting futuros | Consolidado multicaja/empresa, utilidad, alertas | Fuera de `admin.metrics.get` V1 instalación/sucursal |
 
 ## Permisos
