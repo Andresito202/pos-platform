@@ -24,3 +24,9 @@ El [canal local](../../packages/local-channel/src/response-schemas.ts) valida la
 ## Revisión de la entrada Android (2026-12-04)
 
 El [job de revisión](https://github.com/Andresito202/pos-platform/actions/runs/47335305876/job/145049031082) verificó la firma de Termux Releases con el keyring fijado en el repositorio y el SHA-256 del índice aarch64 (`c70aa40904b13541876d94c24b65a97df252da3398afd2b51693cc6d3619cc64`). De las ocho entradas cambió únicamente `nodejs-lts`, de 24.22.3 a 24.23.0. El paquete aarch64 figura en el índice con SHA-256 `28e23c835d723a70b75cfd3d530b4e4231c0e53c6d2ffa6426f77d0d9cb19b64`. La preparación, la verificación de los paquetes descargados y la compilación del APK siguen siendo pasos obligatorios del workflow.
+
+## Certificación de la administración QR
+
+- Central monta las operaciones de destinos sobre la sesión BUSINESS existente únicamente en preproducción y con QR-001 habilitado. Se conserva la protección de origen, sesión, MFA, CSRF y límites de la API original. Las escrituras revalidan la autorización dentro de su propia transacción.
+- La identidad del dispositivo enrolado se abre exclusivamente al iniciar el componente QR. El despachador general de ventas conserva el proveedor y comportamiento de main.
+- La prueba HTTPS de administración sustituye PostgreSQL y MFA en sus límites; no constituye certificación del recorrido completo. Antes de promover, verifica en preproducción el flujo administrador → publicación → snapshot firmado → proyección vigente → Caja. Ver un QR no confirma una transferencia.
