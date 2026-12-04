@@ -30,3 +30,7 @@ El [job de revisión](https://github.com/Andresito202/pos-platform/actions/runs/
 - Central monta las operaciones de destinos sobre la sesión BUSINESS existente únicamente en preproducción y con QR-001 habilitado. Se conserva la protección de origen, sesión, MFA, CSRF y límites de la API original. Las escrituras revalidan la autorización dentro de su propia transacción.
 - La identidad del dispositivo enrolado se abre exclusivamente al iniciar el componente QR. El despachador general de ventas conserva el proveedor y comportamiento de main.
 - La prueba HTTPS de administración sustituye PostgreSQL y MFA en sus límites; no constituye certificación del recorrido completo. Antes de promover, verifica en preproducción el flujo administrador → publicación → snapshot firmado → proyección vigente → Caja. Ver un QR no confirma una transferencia.
+
+### Prueba D-3 sin dinero ni servicios bancarios
+
+La ruta canónica de migraciones incorpora `--merchant-destinations`. El job D-3 aplica 043, emite una sesión con MFA criptográfico de prueba, publica un PNG sintético por HTTPS con el administrador BUSINESS, autentica un dispositivo de prueba y verifica la firma y la proyección en SQLite. No usa una cuenta bancaria ni incluye credenciales en evidencia. La credencial de dispositivo se siembra en el PostgreSQL desechable; este circuito no acredita enrolamiento, custodia de Windows, pantalla física ni disposición de una preproducción comercial.
