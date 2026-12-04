@@ -30,14 +30,14 @@ function pngChunk(type: string, data: Buffer): Buffer {
 }
 
 // No bank data: valid PNG container used only for the asset transport test.
-function fixturePng(): Buffer {
+function fixturePng(red = 0): Buffer {
   const header = Buffer.alloc(13);
   header.writeUInt32BE(1, 0);
   header.writeUInt32BE(1, 4);
   header[8] = 8;
   header[9] = 6;
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk("IHDR", header),
-    pngChunk("IDAT", deflateSync(Buffer.alloc(5))), pngChunk("IEND", Buffer.alloc(0))]);
+    pngChunk("IDAT", deflateSync(Buffer.from([0, red, 0, 0, 255]))), pngChunk("IEND", Buffer.alloc(0))]);
 }
 
 export async function proveQrOverHttps(input: {
@@ -157,8 +157,11 @@ export async function proveQrOverHttps(input: {
     const status = await signedRequest("floor");
     assert.ok(snapshot.artifact);
     assert.equal(typeof status.current_sequence, "number");
+    const replacementAsset = await business("upload", { png_base64: fixturePng(255).toString("base64") });
+    assert.notEqual(replacementAsset.id, asset.id);
+    assert.notEqual(replacementAsset.sha256, asset.sha256);
     const replacement = await business("create", { draft: { kind: "NEQUI_BUSINESS_QR", label: "Reemplazo D3",
-      destination_reference: "CI-REPLACEMENT", qr_asset_id: asset.id, qr_sha256: asset.sha256 } });
+      destination_reference: "CI-REPLACEMENT", qr_asset_id: replacementAsset.id, qr_sha256: replacementAsset.sha256 } });
     await business("revoke", { id: published.id, expected_version: published.version });
     const next = await business("publish", { id: replacement.id, expected_version: replacement.version });
     const changed = await signedRequest("snapshot");
@@ -167,7 +170,8 @@ export async function proveQrOverHttps(input: {
     writeFileSync(input.output, JSON.stringify({
       scope: { tenantId: ids.tenant, companyId: ids.company, installationId, environment: "SANDBOX" },
       keyId, publicKey: signing.publicKey.export({ type: "spki", format: "pem" }), artifact: snapshot.artifact,
-      replacementArtifact: changed.artifact, revokedArtifact: cleared.artifact, beforeAckFloor: status.floor, expectedSequence: status.current_sequence, expectedAssetId: asset.id, expectedDigest: asset.sha256,
+      replacementArtifact: changed.artifact, replacementAssetId: replacementAsset.id, replacementDigest: replacementAsset.sha256,
+      revokedArtifact: cleared.artifact, beforeAckFloor: status.floor, expectedSequence: status.current_sequence, expectedAssetId: asset.id, expectedDigest: asset.sha256,
     }), { mode: 0o600 });
   } finally {
     if (server.listening) {
