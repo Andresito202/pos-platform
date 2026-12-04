@@ -37,7 +37,7 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     env:
-      POSTGRES_TEST_URL: postgres://postgres@127.0.0.1:55432/postgres
+      CASH_BINDING_TEST_URL: postgres://postgres@127.0.0.1:55432/postgres
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,10 +63,16 @@ jobs:
             tests/bloque5-offline-sync-e2e.test.ts
       - name: PostgreSQL license acceptance bindings (postgres-033)
         run: |
-          pnpm --filter @pos-platform/target-migrations test -- \
-            tests/postgres-033-bindings.test.ts
+          pnpm --filter @pos-platform/target-migrations exec vitest run \
+            tests/postgres-033-bindings.test.ts --reporter=default --reporter=json \
+            --outputFile.json="$RUNNER_TEMP/postgres-033.json"
+          node -e '
+            const report = require(process.env.RUNNER_TEMP + "/postgres-033.json");
+            if (!report.numTotalTests || report.numPassedTests !== report.numTotalTests) {
+              throw new Error("Every PostgreSQL 033 binding test must execute and pass");
+            }
+          '
       - name: Write circuit summary
-        if: always()
         run: |
           mkdir -p artifacts
           cat > artifacts/commercial-ephemeral-circuit.json <<EOF
@@ -83,7 +89,6 @@ jobs:
           }
           EOF
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
           name: commercial-ephemeral-circuit
           path: artifacts/commercial-ephemeral-circuit.json
