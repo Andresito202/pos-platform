@@ -247,6 +247,7 @@ export class LocalChannelComponent implements RuntimeComponent {
       case "payment.factus_pay.verify":
       case "payment.factus_pay.resume":
       case "payment.cancel":
+      case "payment.destination.get":
       case "payment.get":
       case "customer.register":
       case "customer.get":

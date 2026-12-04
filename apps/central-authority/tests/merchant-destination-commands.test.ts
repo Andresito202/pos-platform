@@ -1,6 +1,6 @@
 import {describe,expect,it} from "vitest";
 import {MerchantDestinationCommands, type DestinationMutationEvent, type DestinationMutationStore} from "../src/merchant-destination-commands.js";
-import type {MerchantDestinationRevision} from "../src/merchant-destination.js";
+import type {MerchantDestinationRevision} from "@pos-platform/contracts";
 import type {MerchantDestinationAccess} from "../src/merchant-destination-policy.js";
 
 const tenant="11111111-1111-4111-8111-111111111111";

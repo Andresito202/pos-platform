@@ -1,4 +1,4 @@
-import {CashierDestinationSchema, MerchantDestinationDraftSchema, MerchantDestinationRevisionSchema, type CashierDestination, type MerchantDestinationRevision} from "./merchant-destination.js";
+import {CashierDestinationSchema, MerchantDestinationDraftSchema, MerchantDestinationRevisionSchema, type CashierDestination, type MerchantDestinationRevision} from "@pos-platform/contracts";
 
 /** Scope and capability MUST be resolved from a verified backend session. */
 export interface MerchantDestinationAccess {

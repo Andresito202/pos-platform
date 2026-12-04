@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {MerchantDestinationDraftSchema, MerchantDestinationRevisionSchema} from "../src/merchant-destination.js";
+import {MerchantDestinationDraftSchema, MerchantDestinationRevisionSchema} from "@pos-platform/contracts";
 import {publishDestination, readCashierDestination, revokeDestination, type MerchantDestinationAccess} from "../src/merchant-destination-policy.js";
 
 const A="11111111-1111-4111-8111-111111111111", B="22222222-2222-4222-8222-222222222222";

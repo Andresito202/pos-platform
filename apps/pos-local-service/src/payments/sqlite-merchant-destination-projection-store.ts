@@ -1,12 +1,6 @@
 import type { LocalDatabase } from "@pos-platform/database-sqlite";
-import {
-  DestinationSnapshotSchema,
-  applyVerifiedDestinationSnapshot,
-  visibleCompanyDestination,
-  type DestinationProjectionScope,
-  type DestinationProjectionState,
-  type DestinationSnapshot,
-} from "@pos-platform/application";
+import { DestinationSnapshotSchema, type DestinationSnapshot } from "@pos-platform/contracts";
+import { applyVerifiedDestinationSnapshot, visibleCompanyDestination, type DestinationProjectionScope, type DestinationProjectionState } from "./merchant-destination-projection.js";
 
 interface Row { sequence: number; issued_at: string; expires_at: string; received_at: string; payload_json: string; }
 

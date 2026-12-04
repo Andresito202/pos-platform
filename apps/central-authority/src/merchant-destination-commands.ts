@@ -1,4 +1,4 @@
-import { MerchantDestinationDraftSchema, MerchantDestinationRevisionSchema, type MerchantDestinationDraft, type MerchantDestinationRevision } from "./merchant-destination.js";
+import { MerchantDestinationDraftSchema, MerchantDestinationRevisionSchema, type MerchantDestinationDraft, type MerchantDestinationRevision } from "@pos-platform/contracts";
 import { publishDestination, revokeDestination, type MerchantDestinationAccess } from "./merchant-destination-policy.js";
 
 /**

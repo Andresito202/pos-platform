@@ -4,7 +4,7 @@ import {describe,expect,it,vi} from "vitest";
 import type {Pool} from "@pos-platform/database-postgres";
 import {canonicalJson} from "@pos-platform/local-channel";
 import {CentralMerchantDestinationPublisher} from "../src/merchant-destination-snapshot-publisher.js";
-import {DestinationSnapshotSchema} from "@pos-platform/application";
+import { DestinationSnapshotSchema } from "@pos-platform/contracts";
 
 function crc32(b:Buffer){let c=0xffffffff;for(const byte of b){c^=byte;for(let k=0;k<8;k++)c=c&1?0xedb88320^(c>>>1):c>>>1;}return(c^0xffffffff)>>>0;}
 function chunk(name:string,data:Buffer){

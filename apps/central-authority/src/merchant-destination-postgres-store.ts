@@ -1,9 +1,7 @@
 import {uuidV7} from "@pos-platform/contracts";
 import type {Pool,PoolClient} from "@pos-platform/database-postgres";
-import type {
-  DestinationMutationStore, DestinationMutationTransaction, DestinationMutationEvent,
-  MerchantDestinationRevision,
-} from "@pos-platform/application";
+import type { DestinationMutationStore, DestinationMutationTransaction, DestinationMutationEvent } from "./merchant-destination-commands.js";
+import type { MerchantDestinationRevision } from "@pos-platform/contracts";
 
 /**
  * QR-001 physical store for Central Payments migration 024.
