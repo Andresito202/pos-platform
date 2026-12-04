@@ -52,11 +52,18 @@ let dataDirectory: string;
 let service: ChildProcessWithoutNullStreams;
 let app: ElectronApplication;
 let sessionAssertion: unknown;
+let cashierAssertion: unknown;
+let supervisorAssertion: unknown;
+let otherBranchAssertion: unknown;
+let clientEnvironment: Record<string, string>;
 
 /** Espera a que el servicio anuncie que está listo y devuelve lo que publica. */
 function waitForService(child: ChildProcessWithoutNullStreams): Promise<{
   endpoint: string;
   sessionAssertion: unknown;
+  cashierAssertion: unknown;
+  supervisorAssertion: unknown;
+  otherBranchAssertion: unknown;
 }> {
   return new Promise((resolve, reject) => {
     let buffered = "";
@@ -66,7 +73,7 @@ function waitForService(child: ChildProcessWithoutNullStreams): Promise<{
       const line = buffered.split("\n").find((candidate) => candidate.includes("\"ready\""));
       if (line !== undefined) {
         clearTimeout(timer);
-        resolve(JSON.parse(line) as { endpoint: string; sessionAssertion: unknown });
+        resolve(JSON.parse(line) as { endpoint: string; sessionAssertion: unknown; cashierAssertion: unknown; supervisorAssertion: unknown; otherBranchAssertion: unknown });
       }
     });
     child.stderr.on("data", (chunk: Buffer) => { process.stderr.write(chunk); });
@@ -75,6 +82,24 @@ function waitForService(child: ChildProcessWithoutNullStreams): Promise<{
       reject(new Error(`the local service exited early with code ${String(code)}`));
     });
   });
+}
+
+function launchDesktop(profile: string) {
+  return electron.launch({
+    args: [...(process.platform === "linux" ? ["--no-sandbox"] : []), "--user-data-dir=" + join(dataDirectory, profile), join(here, "real-channel-entry.mjs")],
+    executablePath, env: clientEnvironment,
+  });
+}
+
+async function activateOperator(desktop: ElectronApplication, assertion: unknown) {
+  const page = await desktop.firstWindow();
+  const status = await page.evaluate(async (session) => {
+    const ipc = (globalThis as unknown as { posService: Record<string, (request: unknown) => Promise<{status: string}>> }).posService;
+    return (await ipc["session.activate"]!({protocol_version: "1.0.0", message_type: "session.activate", request_id: crypto.randomUUID(), correlation_id: crypto.randomUUID(), payload_schema_version: "1.0.0", payload: { session_assertion: session }})).status;
+  }, assertion);
+  expect(status).toBe("SUCCEEDED");
+  await page.reload();
+  return page;
 }
 
 test.beforeAll(async () => {
@@ -111,21 +136,21 @@ test.beforeAll(async () => {
 
   const ready = await waitForService(service);
   sessionAssertion = ready.sessionAssertion;
+  cashierAssertion = ready.cashierAssertion;
+  supervisorAssertion = ready.supervisorAssertion;
+  otherBranchAssertion = ready.otherBranchAssertion;
 
   const electronEnvironment = Object.fromEntries(Object.entries(process.env).filter(
     (entry): entry is [string, string] => entry[1] !== undefined && entry[0] !== "ELECTRON_RUN_AS_NODE",
   ));
-  app = await electron.launch({
-    args: [...(process.platform === "linux" ? ["--no-sandbox"] : []), join(here, "real-channel-entry.mjs")],
-    executablePath,
-    env: {
-      ...electronEnvironment,
-      POS_E2E_CHANNEL_ENDPOINT: ready.endpoint,
-      POS_E2E_CHANNEL_SECRET: channelSecret,
-      POS_E2E_INSTALLATION_ID: INSTALLATION,
-      POS_E2E_DEVICE_ID: DEVICE,
-    },
-  });
+  clientEnvironment = {
+    ...electronEnvironment,
+    POS_E2E_CHANNEL_ENDPOINT: ready.endpoint,
+    POS_E2E_CHANNEL_SECRET: channelSecret,
+    POS_E2E_INSTALLATION_ID: INSTALLATION,
+    POS_E2E_DEVICE_ID: DEVICE,
+  };
+  app = await launchDesktop("cashier");
 });
 
 test.afterAll(async () => {
@@ -436,11 +461,13 @@ test("un cajero vende de verdad: Electron real → canal real → servicio real"
  * comprueba aqui contra el servicio real, no contra un doble.
  */
 test("Caja cobra en dos transferencias con aprobación manual y saldo persistido", async () => {
-  const page = await app.firstWindow();
+  const cashier = await launchDesktop("transfer-cashier");
+  try {
+  const page = await activateOperator(cashier, cashierAssertion);
 
   // Turno nuevo sobre la misma caja, que el cierre anterior libero.
   await page.getByRole("button", { name: "Caja y ventas", exact: true }).click();
-  await page.getByTestId("reset-button").click();
+
   await page.getByTestId("cash-register-input").fill(REGISTER);
   await page.getByTestId("opening-amount-input").fill("0");
   await page.getByTestId("open-shift-button").click();
@@ -468,8 +495,31 @@ test("Caja cobra en dos transferencias con aprobación manual y saldo persistido
   await expect(page.getByTestId("register-transfer-button")).toBeDisabled();
   const first = await page.getByTestId("transfer-payment-id").textContent();
 
-  await page.getByTestId("confirm-transfer-button").click();
-  await expect(page.getByTestId("transfer-partial")).toBeVisible();
+  await expect(page.getByTestId("confirm-transfer-button")).toHaveCount(0);
+  const supervisor = await launchDesktop("supervisor");
+  try {
+  const review = await activateOperator(supervisor, supervisorAssertion);
+  await review.getByRole("button", { name: "Revisar transferencias", exact: true }).click();
+  const approve = async (paymentId: string) => {
+    await review.getByLabel("Referencia del pago").fill(paymentId);
+    await review.getByRole("button", { name: "Consultar transferencia" }).click();
+    await expect(review.locator('[data-transfer-status="pending"]')).toBeVisible();
+    await review.getByRole("button", { name: "Aprobar transferencia manualmente" }).click();
+    await expect(review.locator('[data-transfer-status="confirmed"]')).toBeVisible();
+  };
+  const outside = await launchDesktop("other-branch");
+  try {
+    const foreign = await activateOperator(outside, otherBranchAssertion);
+    const denied = await foreign.evaluate(async (paymentId) => {
+      const ipc = (globalThis as unknown as { posService: Record<string, (request: unknown) => Promise<{ result: { outcome: string } }>> }).posService;
+      const call = (operation: string, payload: object, mutation: boolean) => ipc[operation]!({ protocol_version: "1.0.0", message_type: operation, request_id: crypto.randomUUID(), correlation_id: crypto.randomUUID(), payload_schema_version: "1.0.0", ...(mutation ? { operation_id: crypto.randomUUID(), idempotency_key: "review:" + crypto.randomUUID() } : {}), payload });
+      const read = await call("payment.get", { payment_id: paymentId }, false);
+      const confirm = await call("payment.transfer.confirm", { payment_id: paymentId, expected_version: 1 }, true);
+      return [read.result.outcome, confirm.result.outcome];
+    }, first!);
+    expect(denied).toEqual(["UNAUTHORIZED", "UNAUTHORIZED"]);
+  } finally { await outside.close(); }
+  await approve(first!);
   await page.getByRole("button", { name: "Actualizar estado de la transferencia" }).click();
   await expect(page.getByTestId("payment-remaining")).toHaveText(remainder);
   await expect(page.getByTestId("register-transfer-button")).toBeEnabled();
@@ -485,11 +535,12 @@ test("Caja cobra en dos transferencias con aprobación manual y saldo persistido
   await expect(page.getByTestId("transfer-payment-id")).not.toHaveText(first!);
   await expect(page.getByTestId("transfer-expected-amount")).toHaveText(remainder);
 
-  await page.getByTestId("confirm-transfer-button").click();
-  await expect(page.getByTestId("transfer-sale-completed")).toBeVisible();
-  await expect(page.getByTestId("transfer-confirmed-coverage")).toHaveText(payable);
+  await approve((await page.getByTestId("transfer-payment-id").textContent())!);
+  await page.getByRole("button", { name: "Actualizar estado de la transferencia" }).click();
   await expect(page.getByTestId("payment-remaining")).toHaveText("0.000000");
   await expect(page.getByTestId("sale-error")).toHaveCount(0);
+  } finally { await supervisor.close(); }
+  } finally { await cashier.close(); }
 });
 
 /**
