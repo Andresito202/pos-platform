@@ -187,9 +187,17 @@ jobs:
           pnpm --filter @pos-platform/target-migrations postgres:commercial:apply -- --commercial-portal-bridge
           COMMERCIAL_PROVISIONING_TEST_ADMIN_URL="$POSTGRES_ADMIN_URL" COMMERCIAL_PROVISIONING_TEST_RUNTIME_URL="$CENTRAL_DATABASE_URL" \
             pnpm --filter @pos-platform/central-authority exec vitest run tests/commercial-provisioning-recovery-physical.test.ts
+      - name: Apply merchant destinations migration for the disposable QR proof
+        env:
+          POSTGRES_EXPECTED_DATABASE: camacho_pos
+          REPOSITORY_COMMIT: ${{ env.REVIEWED_SHA }}
+          POSTGRES_MIGRATION_LOCK_TIMEOUT_MS: "5000"
+          POSTGRES_MIGRATION_STATEMENT_TIMEOUT_MS: "60000"
+        run: pnpm --filter @pos-platform/target-migrations postgres:commercial:apply -- --merchant-destinations
       - name: Provision BUSINESS identity and verify real MFA custody
         env:
           D3_DISPOSABLE_IDENTITY_GATE: "YES"
+          MERCHANT_QR_D3_EVIDENCE: ${{ runner.temp }}/camacho-qr-d3-proof.json
         run: |
           pnpm --filter @pos-platform/central-authority exec tsx -e '
             (async () => {
@@ -263,9 +271,20 @@ jobs:
                 const custody = await seed.query("SELECT count(*)::int AS count FROM identity.sessions WHERE user_id=$1 AND tenant_id=$2 AND mfa_status=$3 AND revoked_at IS NULL",[ids.user,ids.tenant,"SATISFIED"]);
                 assert.equal(custody.rows[0]?.count,1);
                 console.log("D3_BUSINESS_IDENTITY_MFA_SESSION_PASS");
+                const { proveQrOverHttps } = await import("./tests/helpers/d3-merchant-qr-proof.js");
+                await proveQrOverHttps({ seed, pool, origin, rejectionVerifier, ids, session, output: process.env.MERCHANT_QR_D3_EVIDENCE! });
+                console.log("D3_MERCHANT_QR_ADMIN_TO_SIGNED_SNAPSHOT_PASS");
               } finally { await pool.end(); await seed.end(); }
             })().catch(error => { console.error(error instanceof Error ? error.message : "D3_BUSINESS_GATE_FAILED"); process.exitCode=1; });
           '
+      - name: Verify the published QR through the Caja SQLite projection
+        env:
+          MERCHANT_QR_D3_EVIDENCE: ${{ runner.temp }}/camacho-qr-d3-proof.json
+        run: |
+          set -euo pipefail
+          test -s "$MERCHANT_QR_D3_EVIDENCE"
+          pnpm --filter @pos-platform/pos-local-service exec vitest run tests/merchant-destination-d3-projection.test.ts
+          rm -f "$MERCHANT_QR_D3_EVIDENCE"
       - name: Generate ephemeral TLS and issuer keys
         run: |
           set -euo pipefail

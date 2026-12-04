@@ -18,6 +18,7 @@ import { prepareSubscriptionFulfillmentRuntime } from "./subscription-fulfillmen
 import { prepareSubscriptionFactusPayGateway } from "./subscription-factus-pay-gateway-runtime.js";
 import { createCentralRouter } from "./central-router.js";
 import { createMerchantPaymentNoticeHandler } from "./merchant-payment-notice-ingest.js";
+import { createMerchantDestinationDeviceHandler } from "./merchant-destination-device-http.js";
 import { prepareAndroidCommercialRuntime,isAndroidCommercialRoute } from "./android-commercial-central-runtime.js";
 import { createNativeRequestHandler } from "./native-business-request-registration.js";
 import { prepareAndroidAssociationPublication, handleAndroidAssociation } from "./android-association-publication.js";
@@ -266,7 +267,8 @@ const businessHandler = await (async () => {
   if (!deployment || deployment.environment === "LOCAL") throw Error("BUSINESS_REAL_DEPLOYMENT_REQUIRED");
   verifyCentralTlsIdentity(deployment, tlsCert, createPrivateKey(tlsKey));
   try { return await prepareBusinessAdministrationRuntime(pool, businessProvision, deployment.origin,
-    deployment.environment === "PREPRODUCTION" && process.env.CENTRAL_COMMERCIAL_PROVISIONING_RECOVERY_ENABLED === "1"); }
+    deployment.environment === "PREPRODUCTION" && process.env.CENTRAL_COMMERCIAL_PROVISIONING_RECOVERY_ENABLED === "1",
+    deployment.environment === "PREPRODUCTION" && process.env.CENTRAL_MERCHANT_QR001_ENABLED === "true"); }
   catch (error) { await pool.end(); throw error; }
 })();
 
@@ -330,6 +332,33 @@ const merchantPaymentNoticeHandler = deployment?.environment === "PREPRODUCTION"
     process.env.CENTRAL_MERCHANT_PAYMENT_NOTICE_INGEST_ENABLED === "1"
   ? createMerchantPaymentNoticeHandler(pool, deployment.origin, readBody, allowRate)
   : null;
+const merchantDestinationDeviceHandler = (() => {
+  const enabled = process.env.CENTRAL_MERCHANT_QR001_ENABLED;
+  if (enabled !== undefined && enabled !== "true" && enabled !== "false") {
+    throw Error("QR001_INVALID_DEPLOYMENT_FLAG");
+  }
+  if (enabled !== "true") return null;
+  if (!deployment || deployment.environment === "LOCAL") {
+    throw Error("QR001_CENTRAL_DEPLOYMENT_REQUIRED");
+  }
+  const environment = process.env.CENTRAL_QR001_ENVIRONMENT;
+  if (environment !== "SANDBOX" && environment !== "STAGING" && environment !== "PRODUCTION") {
+    throw Error("QR001_ENVIRONMENT_REQUIRED");
+  }
+  return createMerchantDestinationDeviceHandler(
+    pool,
+    deployment.origin,
+    {
+      keyPath: required("CENTRAL_QR001_PRIVATE_KEY_FILE"),
+      keyId: required("CENTRAL_QR001_KEY_ID"),
+      validFrom: required("CENTRAL_QR001_VALID_FROM"),
+      validUntil: required("CENTRAL_QR001_VALID_UNTIL"),
+      environment,
+    },
+    readBody,
+    allowRate,
+  );
+})();
 const server = createServer({ key: tlsKey, cert: tlsCert, minVersion: "TLSv1.2" }, createCentralRouter(async (request, response) => {
   const requestId = request.headers["x-request-id"]?.toString() ?? createHash("sha256").update(`${Date.now()}:${Math.random()}`).digest("hex").slice(0, 32);
   const correlationId = request.headers["x-correlation-id"]?.toString() ?? requestId;
@@ -338,6 +367,7 @@ const server = createServer({ key: tlsKey, cert: tlsCert, minVersion: "TLSv1.2" 
   if (handleAndroidAssociation(request, response, androidAssociationPublication)) return;
   if (androidCommercial && await androidCommercial(request,response)) return;
   if (await nativeRequestHandler(request, response)) return;
+  if (merchantDestinationDeviceHandler && await merchantDestinationDeviceHandler(request, response)) return;
   if (merchantPaymentNoticeHandler && await merchantPaymentNoticeHandler(request, response)) return;
   if (isAndroidCommercialRoute(request.url)) {send(response,503,{code:"ANDROID_COMMERCIAL_NOT_PROVISIONED"});return;}
 

@@ -91,3 +91,20 @@ Una transacción externa repetida devuelve `DUPLICATE_EXTERNAL_TRANSACTION` y no
 La verificación financiera real no puede ser inventada por el POS. Hace falta seleccionar y habilitar un proveedor que entregue una señal verificable para el comercio. Para Colombia, Wompi documenta actualmente `BANCOLOMBIA_QR` como un flujo QR dinámico y eventos `transaction.updated`; eso no equivale a un QR estático de una cuenta bancaria y por tanto no se ha falsificado esa semántica en el código.
 
 La siguiente integración concreta debe implementar un adaptador de proveedor detrás de esta frontera, con webhook autenticado, persistencia de evidencia, correlación y propagación por Sync. Las credenciales reales pertenecen a la instalación del comercio y no al repositorio.
+
+### Operación del QR empresarial desde BUSINESS
+
+Ingresa a Administración de cajas en Central HTTPS con tu cuenta empresarial y autenticador.
+En **Destinos QR de la empresa**, pulsa **Consultar destinos QR**. Central determina la empresa mediante
+la asignación vigente de propietario o administrador general a nivel de empresa. Una asignación limitada a
+sucursal no habilita esta operación. La selección de licencia para administrar cajas es independiente.
+
+Ingresa el nombre, referencia y PNG del QR empresarial Nequi, guarda el borrador y revisa sus datos
+antes de pulsar **Publicar**. Para reemplazarlo prepara primero el borrador, desactiva el vigente y publica
+el nuevo. Entre ambas operaciones puede faltar el destino. Si Central rechaza el cambio o se pierde la
+respuesta, consulta la lista antes de reintentar. Si caducó la autenticación reciente, vuelve a ingresar.
+
+En Caja, actualiza los destinos después de la sincronización. El QR se oculta mientras se consulta la proyección local. Una Caja desconectada puede conservar su última
+proyección vigente. Mostrar un QR no confirma una transferencia ni liquida una venta. La validación D-3 usa
+Central y almacenamiento de Caja efímeros. La aceptación final requiere una Caja Windows instalada y enrolada
+en preproducción.

@@ -7,7 +7,7 @@
 # Camacho POS Colombia
 
 
-> **Estado vigente:** PR #115 integrada en `main` (`baa5fd85`); puesta en marcha del producto existente, 2026-11-22.
+> **Última integración verificada (2026-12-04):** [#166](https://github.com/Andresito202/pos-platform/pull/166), `main` en [`e0c8c6fe`](https://github.com/Andresito202/pos-platform/commit/e0c8c6fef8d8e28fe96a7e5934fb471771349b3e). Incluye el diálogo de efectivo, enrolamiento y composición Android. [CI del SHA](https://github.com/Andresito202/pos-platform/actions/runs/46774435791).
 > Integración selectiva por olas (docs/governance/selective-integration-waves-2026-11-18.md).
 > No merge masivo. Ola 5 SCM comercial congelada. FACTUS al final.
 Camacho POS Colombia es una plataforma POS modular, multi-tenant y local-first para operación comercial real en Colombia.
@@ -18,7 +18,7 @@ Camacho POS Colombia es una plataforma POS modular, multi-tenant y local-first p
 
 > **UNA SOLA LÍNEA. UN SOLO OBJETIVO ACTIVO. SE CONSTRUYE SOBRE LO EXISTENTE.**
 
-La rama canónica y base de esta puesta en marcha es `main` (`baa5fd85`). `codex/business-cash-consolidation-20261120` está INTEGRATED por PR #115. No se abre otra línea ni se reutiliza la rama integrada sin decisión expresa.
+La rama canónica es `main`. El hito histórico de puesta en marcha quedó en `baa5fd85`. `codex/business-cash-consolidation-20261120` está INTEGRATED por PR #115. No se abre otra línea ni se reutiliza la rama integrada sin decisión expresa.
 
 No se permite abrir una rama paralela, duplicar una arquitectura, rehacer un módulo o inventar un trabajo alternativo porque una IA considere que es “mejor”. Primero se audita lo construido. Sólo se modifica lo existente cuando hay evidencia de defecto, incompatibilidad, requisito nuevo autorizado o gate fallido.
 

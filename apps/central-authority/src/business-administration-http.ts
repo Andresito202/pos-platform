@@ -8,12 +8,34 @@ import { BusinessInitialMfaFlow } from "./business-initial-mfa-flow.js";
 import { BusinessBrowserSessionIssuer } from "./business-browser-session-issuer.js";
 import { BusinessBrowserSessionAuthority } from "./business-browser-session-authority.js";
 import { BusinessCashRegisters, BusinessRejection } from "./business-cash-registers.js";
+import type { MerchantBusinessDestinationOperations, MerchantBusinessRequest } from "./merchant-destination-business-operations.js";
 import { FixedWindowRateLimiter } from "./fixed-window-rate-limiter.js";
 import { spendDurableLoginBudget } from "./login-abuse-budget.js";
 import { verifyTurnstileToken } from "./turnstile-siteverify.js";
 import { inspectCommercialHeaders, readCommercialJsonBody, sendCommercialJson, validateCommercialAssertion } from "./commercial-https-request-boundary.js";
 
 const FLOW = "__Host-camacho_business_flow";
+const merchantDestinationActions = new Map<string, MerchantBusinessRequest["action"]>([
+  ["merchant-destinations/list", "list"],
+  ["merchant-destinations/upload", "upload"],
+  ["merchant-destinations/create", "create"],
+  ["merchant-destinations/publish", "publish"],
+  ["merchant-destinations/revoke", "revoke"],
+  ["merchant-destinations/asset", "asset"],
+]);
+
+function translateMerchantDestinationError(error: unknown): never {
+  const code = error instanceof Error ? error.message : "";
+  if (["QR001_INVALID_REQUEST", "QR001_INVALID_QR_BASE64", "INVALID_DRAFT", "QR_ASSET_MISMATCH"].includes(code)) {
+    throw new BusinessRejection(400, "BUSINESS_MERCHANT_DESTINATION_INVALID");
+  }
+  if (["QR001_ADMIN_DENIED_OR_AMBIGUOUS_COMPANY", "QR001_ADMIN_WRITE_REVOKED", "FORBIDDEN"].includes(code)) {
+    throw new BusinessRejection(403, "BUSINESS_MERCHANT_DESTINATION_FORBIDDEN");
+  }
+  if (code === "NOT_FOUND") throw new BusinessRejection(404, "BUSINESS_MERCHANT_DESTINATION_NOT_FOUND");
+  if (code === "VERSION_CONFLICT" || code === "ALREADY_EXISTS") throw new BusinessRejection(409, "BUSINESS_MERCHANT_DESTINATION_CONFLICT");
+  throw error;
+}
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 const csrfEqual = (a: string, b: string) => {
   const left = Buffer.from(a);
@@ -28,6 +50,7 @@ export function createBusinessAdministrationHandler(
   turnstileSecret: string | null = null,
   turnstileSiteKey: string | null = null,
   commercialOrdersEnabled = false,
+  merchantDestinations: Pick<MerchantBusinessDestinationOperations, "dispatch"> | null = null,
 ) {
   if ((turnstileSecret === null) !== (turnstileSiteKey === null)) {
     throw Error("BUSINESS_TURNSTILE_PAIR_REQUIRED");
@@ -72,7 +95,8 @@ export function createBusinessAdministrationHandler(
       }
       inspectCommercialHeaders(req);
       if (!limiter.allow(req.socket.remoteAddress ?? "unknown")) { sendCommercialJson(res, 429, { code: "BUSINESS_RATE_LIMITED" }); return; }
-      if (!["login/begin", "login/complete", "session", "logout", "contexts", "cash-registers/list", "cash-registers/create", "cash-registers/edit", "cash-registers/retire"].includes(path ?? "")) {
+      const merchantAction = merchantDestinations === null ? undefined : merchantDestinationActions.get(path ?? "");
+      if (merchantAction === undefined && !["login/begin", "login/complete", "session", "logout", "contexts", "cash-registers/list", "cash-registers/create", "cash-registers/edit", "cash-registers/retire"].includes(path ?? "")) {
         sendCommercialJson(res, 404, { code: "BUSINESS_NOT_FOUND" }); return;
       }
       const { object: body } = await readCommercialJsonBody(req, l.maximum_body_bytes);
@@ -123,6 +147,31 @@ export function createBusinessAdministrationHandler(
         const issued = await issuer.issue(receipt, b2.tenantId, b2.membershipId, cookie);
         res.setHeader("set-cookie", [issued.setCookie, flowCookie("", 0)]);
         sendCommercialJson(res, 200, { authenticated: true, scope: "BUSINESS", csrfToken: issued.csrfToken }); return;
+      }
+      if (merchantAction !== undefined && merchantDestinations !== null) {
+        // The identity transaction owns browser-session row locks. Commit and
+        // release them before the operations take their own write transaction
+        // and recheck membership, grants and MFA under lock.
+        const session = await transaction(c => authority.require(c, {
+          method: req.method!, origin: policy.origin, fetchSite: "same-origin", cookie, csrfToken: csrf,
+        }));
+        if (!session) throw new BusinessRejection(401, "BUSINESS_SESSION_REQUIRED");
+        try {
+          const result = await merchantDestinations.dispatch({
+            action: merchantAction,
+            payload: body,
+            session: {
+              sessionId: session.sessionId,
+              userId: session.userId,
+              tenantId: session.tenantId,
+              tenantMembershipId: session.membershipId,
+            },
+          });
+          sendCommercialJson(res, 200, result);
+          return;
+        } catch (error) {
+          translateMerchantDestinationError(error);
+        }
       }
       const result = await transaction(async c => {
         const browserRequest = { method: req.method!, origin: policy.origin, fetchSite: "same-origin", cookie, csrfToken: csrf };

@@ -34,6 +34,7 @@ describe("preload-api", () => {
       "payment.factus_pay.resume",
       "payment.cancel",
       "payment.get",
+      "payment.destination.get",
       "customer.register",
       "customer.get",
       "customer.find",

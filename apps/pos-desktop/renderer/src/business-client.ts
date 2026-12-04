@@ -1,6 +1,6 @@
 import { BUSINESS_API, BusinessContextsSchema, CashRegisterPageSchema, CashRegisterMasterRowSchema,
   BusinessScopeSchema, type CashRegisterMasterRow, type CashRegisterCreateRequest, uuidV7 } from "@pos-platform/contracts";
-import type * as z from "zod";
+import * as z from "zod";
 import { acquireTurnstileToken } from "./turnstile-token.js";
 type Scope = z.infer<typeof BusinessScopeSchema>;
 const decode = (s: string) => Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")), c => c.charCodeAt(0));
@@ -66,6 +66,27 @@ export class BusinessClient {
     const url=new URL(result.callback);
     if(url.origin!==this.origin||url.pathname!=="/android/callback"||url.username||url.password||url.hash||Array.from(url.searchParams.keys()).sort().join(",")!=="code,state")throw Error("Callback Android inválido.");
     window.location.replace(url.toString());
+  }
+  async merchantDestinations() {
+    const result = await this.post("merchant-destinations/list", {});
+    return z.array(z.object({
+      id: z.string().uuid(), version: z.number().int().positive(), label: z.string(),
+      status: z.enum(["DRAFT", "PUBLISHED", "REVOKED"]), kind: z.string(),
+      destination_reference: z.string(),
+    })).parse(result.destinations);
+  }
+  async createMerchantQr(label: string, reference: string, file: File) {
+    if (!file.size || file.size > 1_048_576) throw Error("Selecciona un PNG de hasta 1 MiB.");
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let binary = "";
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    const asset = z.object({ id: z.string().uuid(), sha256: z.string().regex(/^[a-f0-9]{64}$/) })
+      .parse(await this.post("merchant-destinations/upload", { png_base64: btoa(binary) }));
+    await this.post("merchant-destinations/create", { draft: { kind: "NEQUI_BUSINESS_QR",
+      label, destination_reference: reference, qr_asset_id: asset.id, qr_sha256: asset.sha256 } });
+  }
+  async transitionMerchantQr(action: "publish" | "revoke", id: string, version: number) {
+    await this.post("merchant-destinations/" + action, { id, expected_version: version });
   }
   async contexts() { return BusinessContextsSchema.parse(await this.post("contexts", {})); }
   async list(scope: Scope, after: string | null = null) { return CashRegisterPageSchema.parse(await this.post("cash-registers/list", { ...scope, after })); }

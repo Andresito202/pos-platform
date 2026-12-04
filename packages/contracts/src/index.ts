@@ -47,3 +47,6 @@ export * from "./authorization-trust.js";
 export * from "./android-commercial-provision.js";
 
 export * from "./merchant-payment-notice.js";
+
+export * from "./merchant-destination.js";
+export * from "./merchant-destination-snapshot.js";

@@ -7,6 +7,7 @@ import {
   toRoleAssignments,
 } from "@pos-platform/application";
 import { CanonicalPermission, FISCAL_DOWNLOAD_MAX_BYTES, type ContractError, type ErrorCategory, type IpcRequest , LicenseSectorEntitlement} from "@pos-platform/contracts";
+import { visibleCompanyDestinations } from "../payments/merchant-destination-projection.js";
 import type { FiscalCustomerResolution, FiscalDocumentType, FiscalEnvironment } from "@pos-platform/fiscal-adapters";
 import type { ServiceConfig } from "../config.js";
 import type { StoredAuthorizationSnapshot } from "../authorization/authorization-snapshot-store.js";
@@ -15,6 +16,7 @@ import { boundIdentityFromClaims, type BoundSessionIdentity } from "../session/s
 import type { CommercialComponent } from "./commercial-component.js";
 import { localOperatorAuthorization, type LocalAuthorizedSession } from "../security/local-operator-development-bridge.js";
 import { commercialBusinessDate } from "../admin/commercial-calendar.js";
+import type { SqliteMerchantDestinationProjectionStore } from "../payments/sqlite-merchant-destination-projection-store.js";
 
 const RESULT_SCHEMA_VERSION = "1.0.0";
 
@@ -26,7 +28,7 @@ type CommercialRequest = Extract<
       | "session.activate" | "session.recover"
       | "cash.shift.open" | "cash.shift.close" | "sale.create" | "sale.cancel"
       | "payment.register.cash" | "payment.register.transfer"
-      | "payment.transfer.confirm" | "payment.factus_pay.collect" | "payment.factus_pay.verify" | "payment.factus_pay.resume" | "payment.cancel" | "payment.get"
+      | "payment.transfer.confirm" | "payment.factus_pay.collect" | "payment.factus_pay.verify" | "payment.factus_pay.resume" | "payment.cancel" | "payment.get" | "payment.destination.get"
       | "customer.register" | "customer.get" | "customer.find"
       | "fiscal.document.issue" | "fiscal.document.list" | "fiscal.document.download" | "fiscal.numbering.sync"
       | "catalog.product.register" | "catalog.product.update" | "catalog.price.publish"
@@ -59,6 +61,7 @@ const AUTHORIZATION_SNAPSHOT_UNAVAILABLE = "AUTHORIZATION_SNAPSHOT_UNAVAILABLE";
  */
 const ERROR_CATEGORIES: Readonly<Record<string, ErrorCategory>> = {
   UNAUTHORIZED: "AUTHORIZATION",
+  UNAVAILABLE: "CONFLICT",
   REGISTER_NOT_FOUND: "NOT_FOUND",
   REGISTER_INACTIVE: "CONFLICT",
   NEGATIVE_OPENING_AMOUNT: "VALIDATION",
@@ -167,6 +170,7 @@ export class CommercialRequestHandler {
     private readonly config: ServiceConfig,
     private readonly commercial: CommercialComponent,
     private readonly resolveLocalOperator?: (connectionId: string) => LocalAuthorizedSession | null,
+    private readonly destinationStore?: () => SqliteMerchantDestinationProjectionStore,
   ) {}
 
   private scope(): SyncScope {
@@ -251,6 +255,7 @@ export class CommercialRequestHandler {
       case "payment.factus_pay.resume": return this.resumeFactusPay(request, connectionId, signal);
       case "payment.cancel": return this.cancelPayment(request, connectionId);
       case "payment.get": return this.getPayment(request, connectionId);
+      case "payment.destination.get": return this.getPaymentDestinations(request, connectionId);
       case "customer.register": return this.registerCustomer(request, connectionId);
       case "customer.get":
       case "customer.find": return this.readCustomer(request, connectionId);
@@ -616,6 +621,49 @@ export class CommercialRequestHandler {
       return succeeded(request, result.kind, { outcome: result.kind, payment_id: result.paymentId });
     }
     return rejected(request, result.kind, { outcome: result.kind, payment_id: null });
+  }
+
+  /**
+   * QR-001: immutable merchant destination projection for this authenticated
+   * company. The renderer never supplies scope or bank recipient details.
+   * Showing a destination never confirms a payment.
+   */
+  private getPaymentDestinations(
+    request: Extract<CommercialRequest, { message_type: "payment.destination.get" }>,
+    connectionId: string,
+  ): unknown {
+    const blank = { sequence: null, destinations: [] as const };
+    const authenticated = this.authenticate(connectionId);
+    if ("rejection" in authenticated) {
+      return rejected(request, authenticated.rejection, { outcome: "UNAUTHORIZED", ...blank });
+    }
+    const scope = createOperationScope(this.config.tenant_id, this.config.company_id, this.config.branch_id);
+    const allowed = evaluatePermission({
+      actor: createActor("USER", authenticated.snapshot.claims.user_id),
+      permission: CanonicalPermission.PAYMENTS_PAYMENT_READ,
+      scope,
+      at: new Date(),
+      assignments: toRoleAssignments(authenticated.snapshot.claims),
+    }).allowed;
+    if (!allowed) return rejected(request, "UNAUTHORIZED", { outcome: "UNAUTHORIZED", ...blank });
+    if (!this.destinationStore) return rejected(request, "UNAVAILABLE", { outcome: "UNAVAILABLE", ...blank });
+    try {
+      const company = { tenantId: this.config.tenant_id, companyId: this.config.company_id };
+      const state = this.destinationStore().load(company);
+      if (state === null) return rejected(request, "UNAVAILABLE", { outcome: "UNAVAILABLE", ...blank });
+      const now = new Date().toISOString();
+      if (Date.parse(state.snapshot.expires_at) <= Date.parse(now)) {
+        return rejected(request, "UNAVAILABLE", { outcome: "UNAVAILABLE", ...blank });
+      }
+      const destinations = visibleCompanyDestinations(state, company, now);
+      return succeeded(request, "AVAILABLE", {
+        outcome: "AVAILABLE",
+        sequence: state.snapshot.sequence,
+        destinations,
+      });
+    } catch {
+      return rejected(request, "UNAVAILABLE", { outcome: "UNAVAILABLE", ...blank });
+    }
   }
 
   /** `payment.get` — lectura acotada al tenant de configuración. */

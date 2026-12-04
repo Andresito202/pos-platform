@@ -1,6 +1,7 @@
 import { CanonicalPermission } from "@pos-platform/contracts";
 import { ProductAvatar } from "./ProductAvatar.js";
 import { CashPaymentDialog } from "./CashPaymentDialog.js";
+import { MerchantPaymentMethods } from "./MerchantPaymentMethods.js";
 import { useCustomerDirectory } from "../hooks/useCustomerDirectory.js";
 import { useEffect, useState } from "react";
 import { presentCatalogAvailability } from "../catalog-availability-display.js";
@@ -468,6 +469,10 @@ export function SalePanel({ permissions }: { permissions?: ReadonlySet<string> }
                 Reportar transferencia
               </button>
             </fieldset>}
+            <MerchantPaymentMethods
+              enabled={permissions === undefined || permissions.has(CanonicalPermission.PAYMENTS_PAYMENT_READ)}
+              amount={paymentAmount || sale.sale.payableAmount}
+            />
             <button
               data-testid="factus-pay-collect-button"
               onClick={() => { void sale.collectFactusPay(); }}
