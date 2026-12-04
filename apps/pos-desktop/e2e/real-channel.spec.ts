@@ -804,8 +804,11 @@ test("Reportes consulta los agregados reales y exporta sin exponer métricas de 
     await expect.poll(() => existsSync(path) && readFileSync(path).byteLength > 0).toBe(true);
   }
 
+  await expect(panel.getByText(`Empresa ${COMPANY} · Sucursal ${BRANCH}`)).toBeVisible();
   const csvPath = test.info().outputPath("resumen-local.csv");
   await exportTo("Descargar CSV", csvPath);
+  expect(readFileSync(csvPath, "utf8")).toContain(COMPANY);
+  expect(readFileSync(csvPath, "utf8")).toContain(BRANCH);
   expect(readFileSync(csvPath, "utf8")).toMatch(/Ventas completadas;Acumulado;Cantidad;[1-9]/);
   const xlsxPath = test.info().outputPath("resumen-local.xlsx");
   await exportTo("Descargar Excel", xlsxPath);
