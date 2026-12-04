@@ -563,6 +563,11 @@ test("Caja cobra en dos transferencias con aprobación manual y saldo persistido
       await expect(page.getByTestId("payment-remaining")).toHaveText("$0");
       await expect(page.getByTestId("sale-error")).toHaveCount(0);
     } finally { await supervisor.close(); }
+    // Close the register with the same operator who opened it.
+    await page.getByTestId("counted-amount-input").fill("0");
+    await page.getByTestId("close-shift-button").click();
+    await expect(page.getByTestId("shift-close-result")).toBeVisible();
+    await expect(page.getByTestId("shift-closed")).toBeVisible();
   } finally { await cashier.close(); }
 });
 
@@ -704,10 +709,11 @@ test("la emisión fiscal se dispara desde la pantalla y dice la verdad sobre por
   const code = `FISC-${randomUUID().slice(0, 8)}`;
   const barcode = `77055555${String(Date.now()).slice(-5)}`;
 
-  // El turno que dejó abierto la prueba anterior sigue sirviendo, y usarlo es
-  // lo que haría un cajero: no se abre un turno por factura. `reset` limpia la
-  // venta en curso, no el turno.
-  await page.getByTestId("reset-button").click();
+  // This session cannot inherit the distinct cashier's shift.
+  await expect(page.getByTestId("shift-closed")).toBeVisible();
+  await page.getByTestId("cash-register-input").fill(REGISTER);
+  await page.getByTestId("opening-amount-input").fill("0");
+  await page.getByTestId("open-shift-button").click();
   await expect(page.getByTestId("shift-open")).toBeVisible({ timeout: 15_000 });
 
   // Producto y existencia, tecleados en la pantalla.
