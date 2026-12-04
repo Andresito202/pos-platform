@@ -104,7 +104,7 @@ antes de pulsar **Publicar**. Para reemplazarlo prepara primero el borrador, des
 el nuevo. Entre ambas operaciones puede faltar el destino. Si Central rechaza el cambio o se pierde la
 respuesta, consulta la lista antes de reintentar. Si caducó la autenticación reciente, vuelve a ingresar.
 
-En Caja, actualiza los destinos después de la sincronización. Una Caja desconectada puede conservar su última
+En Caja, actualiza los destinos después de la sincronización. El QR se oculta mientras se consulta la proyección local. Una Caja desconectada puede conservar su última
 proyección vigente. Mostrar un QR no confirma una transferencia ni liquida una venta. La validación D-3 usa
 Central y almacenamiento de Caja efímeros. La aceptación final requiere una Caja Windows instalada y enrolada
 en preproducción.

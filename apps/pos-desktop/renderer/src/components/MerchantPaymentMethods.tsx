@@ -22,7 +22,7 @@ export function MerchantPaymentMethods({enabled,amount}:{
  const selected=value?.destinations.find(item=>item.kind===selectedKind)??value?.destinations[0];
  const read=useCallback(async()=>{
    if(!enabled)return;
-   setLoading(true);setError(null);
+   setLoading(true);setError(null);setValue(null);
    try{
      const response=await callCommercial<MerchantDestinationsGetResult>("payment.destination.get",{});
      const parsed=MerchantDestinationsGetResultSchema.safeParse(response.result);

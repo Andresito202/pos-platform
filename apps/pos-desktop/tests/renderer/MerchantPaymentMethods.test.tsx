@@ -73,6 +73,34 @@ describe("QR-001 cashier read-only display",()=>{
    await screen.findByTestId("merchant-payment-unavailable");
    expect(screen.queryByAltText("QR de cobro proporcionado por el comercio")).toBeNull();
  });
+ it("hides the previous QR while refreshing, shows its replacement, and removes it after deactivation",async()=>{
+   const png=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),Buffer.alloc(52)]).toString("base64");
+   const original={kind:"NEQUI_BUSINESS_QR",label:"QR inicial",destination_reference:"CI-ORIGINAL",
+     qr_asset_id:"77777777-7777-4777-8777-777777777777",qr_sha256:"a".repeat(64),version:1,
+     qr_png_base64:png};
+   const response=(sequence:number,destinations:(typeof original)[])=>({
+     status:"SUCCEEDED",result_code:"AVAILABLE",result:{outcome:"AVAILABLE",sequence,destinations},
+   });
+   const qrName="QR de cobro proporcionado por el comercio";
+   install(response(7,[original]));
+   render(<MerchantPaymentMethods enabled amount="45000.000000"/>);
+   await screen.findByText("CI-ORIGINAL");
+   expect(screen.getByAltText(qrName)).toBeTruthy();
+
+   install(response(8,[{...original,label:"QR nuevo",destination_reference:"CI-NUEVO",version:2}]));
+   fireEvent.click(screen.getByRole("button",{name:"Actualizar datos del comercio"}));
+   expect(screen.queryByAltText(qrName)).toBeNull();
+   await screen.findByText("CI-NUEVO");
+   expect(screen.queryByText("CI-ORIGINAL")).toBeNull();
+   expect(screen.getByAltText(qrName)).toBeTruthy();
+
+   install(response(9,[]));
+   fireEvent.click(screen.getByRole("button",{name:"Actualizar datos del comercio"}));
+   await screen.findByText("El administrador no ha publicado un destino de cobro.");
+   expect(screen.queryByAltText(qrName)).toBeNull();
+   expect(screen.getByText(/pendiente de verificación/i)).toBeTruthy();
+   expect([...calls.keys()]).toEqual(["payment.destination.get"]);
+ });
  it("supports manual refresh without modifying destination",async()=>{
    install({status:"SUCCEEDED",result_code:"AVAILABLE",result:{
     outcome:"AVAILABLE",sequence:1,destinations:[]
