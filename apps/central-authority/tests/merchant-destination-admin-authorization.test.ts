@@ -16,14 +16,19 @@ describe("QR-001 atomic bank recipient authorization",()=>{
   const store=new PostgresMerchantDestinationStore(pool,{tenantId:session.tenantId,companyId},
     c=>assertMerchantAdminDuringWrite(c,session,companyId));
   await store.transaction(async()=>true);
-  expect(sql.some(x=>x.includes("FOR SHARE OF a,role,m,s"))).toBe(true);
+  const timeout = sql.findIndex(query => query.includes("SET LOCAL lock_timeout"));
+  const catalog = sql.findIndex(query => query.includes("lock_sas_sources_for_read"));
+  const session = sql.findIndex(query => query.includes("FOR SHARE OF m,s"));
+  expect(timeout).toBeGreaterThan(-1);
+  expect(catalog).toBeGreaterThan(timeout);
+  expect(session).toBeGreaterThan(catalog);
   expect(sql.at(-1)).toBe("COMMIT");
  });
  it("rolls back before touching sensitive payments when role revoked",async()=>{
   const sql:string[]=[];
   const client={query:vi.fn(async(q:string)=>{
      sql.push(q);
-     return {rowCount:q.includes("FOR SHARE OF a,role,m,s")?0:1,rows:[]};
+     return {rowCount:q.includes("FOR SHARE OF m,s")?0:1,rows:[]};
    }),release:vi.fn()} as unknown as PoolClient;
   const pool={connect:async()=>client} as Pool;
   const store=new PostgresMerchantDestinationStore(pool,{tenantId:session.tenantId,companyId},
