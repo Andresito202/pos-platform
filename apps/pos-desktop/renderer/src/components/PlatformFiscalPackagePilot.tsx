@@ -43,11 +43,11 @@ export function PlatformFiscalPackagePilot({client}:Props):React.JSX.Element {
         if(d.get("verified")!=="on")return;
         const {scope,value}=loaded;
         void run(async()=>setLoaded({scope,value:await client.enableFiscalPackage({...scope,expectedVersion:value.version,
-          confirmedTaxId:inputText(d,"nit"),providerReference:inputText(d,"reference"),evidence:"FACTUS_PARTNER_PANEL",
+          confirmedTaxId:inputText(d,"nit").replace("-", ""),providerReference:inputText(d,"reference"),evidence:"FACTUS_PARTNER_PANEL",
           startsAt:timestamp(inputText(d,"starts")),expiresAt:timestamp(inputText(d,"expires")),
           certificateExpiresAt:timestamp(inputText(d,"cert"))})}));
       }}>
-        <label>NIT verificado, sin dígito de verificación<input name="nit" required inputMode="numeric" maxLength={15} disabled={busy}/></label>
+        <label>NIT verificado (igual al registrado en Central)<input name="nit" required maxLength={16} disabled={busy}/></label>
         <label>Referencia del paquete en FACTUS<input name="reference" required maxLength={120} disabled={busy}/></label>
         <label>Inicio del paquete (hora de Colombia)<input name="starts" type="datetime-local" required disabled={busy}/></label>
         <label>Vencimiento del paquete (hora de Colombia)<input name="expires" type="datetime-local" required disabled={busy}/></label>
