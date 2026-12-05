@@ -44,7 +44,9 @@ const avatarSymbols: Record<PosBusinessType, string> = {
   alimentos_preparados: "◉",
 };
 
-function mediaIdOf(item: CatalogItemListItem | CatalogItemResult): string | null {
+type CatalogMediaReference = Pick<CatalogItemListItem | CatalogItemResult, "media_id">;
+
+function mediaIdOf(item: CatalogMediaReference): string | null {
   return item.media_id ?? null;
 }
 
@@ -54,7 +56,7 @@ export function ProductAvatar({
 }: {
   readonly businessType?: PosBusinessType;
   /** Catalog listing tiles and barcode lookup have distinct, valid contracts. */
-  readonly item: CatalogItemListItem | CatalogItemResult;
+  readonly item: CatalogMediaReference;
 }): React.JSX.Element {
   const mediaId = mediaIdOf(item);
   const [src, setSrc] = useState<string | null>(

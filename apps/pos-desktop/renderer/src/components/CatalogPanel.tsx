@@ -352,33 +352,7 @@ export function CatalogPanel({ permissions = new Set(), entitlements = new Set()
             && editPresentationVersion !== null && (
             <div data-testid="edit-product-selected">
               <p data-testid="edit-selected-label">{editSelectedLabel}</p>
-              <ProductAvatar
-                item={{
-                  product_id: editProductId,
-                  presentation_id: editPresentationId,
-                  code: editCode,
-                  name: editName,
-                  description: editDescription.trim() === "" ? null : editDescription.trim(),
-                  brand: editBrand.trim() === "" ? null : editBrand.trim(),
-                  category: editCategory.trim() === "" ? null : editCategory.trim(),
-                  presentation_name: editPresentationName,
-                  unit_code: "UND",
-                  unit_precision: 0,
-                  barcode: editBarcode === "" ? null : editBarcode,
-                  stock_controlled: true,
-                  price_amount: "1.000000",
-                  currency_code: editCurrency,
-                  quantity_available: null,
-                  quantity_on_hand: null,
-                  quantity_reserved: null,
-                  quantity_unsellable: null,
-                  low_stock_threshold: editLowStock.trim() === "" ? null : null,
-                  availability_state: "NOT_TRACKED",
-                  product_version: editExpectedVersion,
-                  presentation_version: editPresentationVersion,
-                  media_id: editMediaId,
-                }}
-              />
+              <ProductAvatar item={{ media_id: editMediaId }} />
 
               {canUpdate && (
                 <>

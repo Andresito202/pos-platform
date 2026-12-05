@@ -776,3 +776,8 @@ button {
 .pos-local-session-control span{font-size:13px;color:var(--camacho-ink);font-weight:700}
 .pos-local-session-control button{background:var(--camacho-navy);color:white;border:0;padding:10px 14px;border-radius:8px;min-height:44px}
 .pos-local-session-control button:disabled{opacity:.55;cursor:not-allowed}
+
+/* Cart media reuses the catalog avatar without changing monetary/quantity fields. */
+.pos-cart-product { display: flex; align-items: center; gap: .5rem; }
+.pos-cart-product .pos-product-avatar { flex: 0 0 2rem; width: 2rem; height: 2rem; border-radius: .45rem; }
+.pos-cart-product .pos-cart-line-name { min-width: 0; overflow-wrap: anywhere; }
