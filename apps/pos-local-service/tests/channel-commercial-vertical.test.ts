@@ -1391,10 +1391,9 @@ describe("el turno se cierra por el canal real y libera la caja", () => {
 
       expect(closed.result["outcome"]).toBe("CLOSED");
       expect(closed.result["shift_id"]).toBe(shiftId);
-      // Sin ventas, lo esperado es la base y la diferencia es cero.
-      expect(closed.result["expected_cash"]).toBe("50000.000000");
+      expect(closed.result["expected_cash"]).toBeNull();
       expect(closed.result["counted_amount"]).toBe("50000.000000");
-      expect(closed.result["difference_amount"]).toBe("0.000000");
+      expect(closed.result["difference_amount"]).toBeNull();
 
       const row = database.native.prepare(
         "SELECT status FROM cash_shift WHERE id=?",
@@ -1440,8 +1439,10 @@ describe("el turno se cierra por el canal real y libera la caja", () => {
       }, "faltante:close"));
 
       expect(closed.result["outcome"]).toBe("CLOSED");
-      // Faltan 2.000 y el servicio lo dice con signo. El arqueo no se maquilla.
-      expect(closed.result["difference_amount"]).toBe("-2000.000000");
+      expect(closed.result["difference_amount"]).toBeNull();
+      const audit=database.native.prepare("SELECT details_json FROM local_operation_audit WHERE action_code='CASH_SHIFT_CLOSED' AND resource_id=?")
+        .get(open.result["shift_id"]) as {details_json:string};
+      expect(JSON.parse(audit.details_json)).toMatchObject({expected_cash:"50000.000000",counted_amount:"48000.000000",difference_amount:"-2000.000000"});
     });
   }, 30_000);
 

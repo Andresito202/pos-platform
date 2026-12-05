@@ -651,7 +651,7 @@ describe("flujo comercial sobre el handler real — sin transporte", () => {
     expect(audit.session_id).toBe(SSA_SESSION);
   });
 
-  it("el cierre idempotente no reconstruye importes (M3 de 4D)", async () => {
+  it("el cierre ciego no revela el saldo esperado ni la diferencia, tampoco al reintentar", async () => {
     const { handler, database } = await buildEnv();
     seedAuthorization(database);
     seedRegister(database);
@@ -673,11 +673,15 @@ describe("flujo comercial sobre el handler real — sin transporte", () => {
 
     const closed = response(handler.handle(closeRequest("shift:close:ipc:1") as never, connection));
     expect(closed.result.outcome).toBe("CLOSED");
-    expect(closed.result.expected_cash).toBe("0.000000");
+    expect(closed.result.counted_amount).toBe("0.000000");
+    expect(closed.result.expected_cash).toBeNull();
+    expect(closed.result.difference_amount).toBeNull();
 
     const retry = response(handler.handle(closeRequest("shift:close:ipc:1") as never, connection));
     expect(retry.result.outcome).toBe("IDEMPOTENT");
+    expect(retry.result.shift_id).toBe(shiftId);
     expect(retry.result.expected_cash).toBeNull();
+    expect(retry.result.difference_amount).toBeNull();
   });
 });
 

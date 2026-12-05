@@ -1,3 +1,6 @@
+import { GetAdminMetricsUseCase } from "../src/admin/get-admin-metrics-use-case.js";
+import { SqliteAdminMetricsStore } from "../src/admin/sqlite-admin-metrics-store.js";
+import { CanonicalPermission } from "@pos-platform/contracts";
 import { rmSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -411,6 +414,22 @@ describe("CloseCashShiftUseCase", () => {
     expect(result.kind).toBe("CLOSED");
     if (result.kind !== "CLOSED") return;
     expect(result.differenceAmount).toBe("-200.000000"); // negativo: faltante
+  });
+
+  it("el arqueo comprometido sólo se consulta con permiso explícito y dentro del ámbito", async () => {
+    const { shiftId, closeUC, db } = await openShift("10000.000000");
+    const closeGrants=buildAuth(USER_A,["CASH_SHIFT_CLOSE"]);
+    expect(closeUC.execute(SCOPE,SESSION,closeGrants,closeRequest(shiftId,{countedAmount:"9800.000000"})).kind).toBe("CLOSED");
+    const metrics=new GetAdminMetricsUseCase(new SqliteAdminMetricsStore(db));
+    for(const codes of [["CASH_SHIFT_CLOSE"],["AUDIT_EVENT_READ"],["REPORTING_CASH_AGGREGATE_READ"]])
+      expect(metrics.execute(SCOPE,buildAuth(USER_A,codes),new Date("2026-09-05T10:00:00.000Z"),true)).toEqual({kind:"UNAUTHORIZED"});
+    const supervisor=buildAuth(USER_A,[CanonicalPermission.CASH_SHIFT_RECONCILIATION_READ]);
+    expect(metrics.execute(SCOPE,supervisor,new Date("2026-09-05T10:00:00.000Z"),true)).toMatchObject({kind:"AVAILABLE",metrics:{
+      cash_reconciliations:[{shift_id:shiftId,expected_cash:"10000.000000",counted_amount:"9800.000000",difference_amount:"-200.000000"}]}});
+    expect(metrics.execute({...SCOPE,deviceId:"018f0000-0000-7000-8000-000000000099"},supervisor,new Date("2026-09-05T10:00:00.000Z"),true))
+      .toMatchObject({kind:"AVAILABLE",metrics:{cash_reconciliations:[]}});
+    expect(metrics.execute({...SCOPE,branchId:"018f0000-0000-7000-8000-000000000099"},supervisor,new Date("2026-09-05T10:00:00.000Z"),true))
+      .toEqual({kind:"UNAUTHORIZED"});
   });
 
   it("cierre duplicado retorna IDEMPOTENT", async () => {

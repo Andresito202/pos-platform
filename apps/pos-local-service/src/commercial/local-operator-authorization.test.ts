@@ -1,3 +1,6 @@
+import { GetAdminMetricsUseCase } from "../admin/get-admin-metrics-use-case.js";
+import type { SqliteAdminMetricsStore } from "../admin/sqlite-admin-metrics-store.js";
+import { AdminMetricsGetRequestSchema, AdminMetricsGetResponseSchema, CashShiftCloseResponseSchema } from "@pos-platform/contracts";
 import { describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { AuditEventListRequestSchema, AuditEventListResponseSchema, CanonicalPermission, CatalogFoodPolicyUpsertRequestSchema, CatalogFoodPolicyUpsertResponseSchema, LicenseSectorEntitlement, AuthorizationCapabilitiesGetResponseSchema, CatalogProductRegisterRequestSchema, CustomerRegisterRequestSchema, InventoryStockReceiveRequestSchema, InventoryStockAdjustRequestSchema, CashShiftOpenRequestSchema, CashShiftCloseRequestSchema, PaymentRegisterCashRequestSchema } from "@pos-platform/contracts";
@@ -18,7 +21,7 @@ import { OpenCashShiftUseCase } from "../cash/open-cash-shift-use-case.js";
 import { CloseCashShiftUseCase } from "../cash/close-cash-shift-use-case.js";
 import { RegisterCashPaymentUseCase } from "../payments/register-cash-payment-use-case.js";
 
-function setup(role: LocalOperator["role"], now: () => number = Date.now, foodLicenseDenial: string | null = null) {
+function setup(role: LocalOperator["role"], now: () => number = Date.now, foodLicenseDenial: string | null = null, testClosures = false) {
   const config={
     local_operator_auth_store:"/home/operator/accounts.v1.json",
     tenant_id:randomUUID(),company_id:randomUUID(),branch_id:randomUUID(),
@@ -33,7 +36,14 @@ function setup(role: LocalOperator["role"], now: () => number = Date.now, foodLi
   }, now);
   const commercial={
     openCashShift: new OpenCashShiftUseCase(null as never, null as never),
-    closeCashShift: new CloseCashShiftUseCase(null as never),
+    closeCashShift: testClosures?{execute:(_scope:unknown,_session:unknown,_snapshot:unknown,req:{shiftId:string})=>({
+      kind:"CLOSED",shiftId:req.shiftId,countedAmount:"90.000000",expectedCash:"100.000000",differenceAmount:"-10.000000",
+    })}:new CloseCashShiftUseCase(null as never),
+    getAdminMetrics:new GetAdminMetricsUseCase({
+      readInventory:()=>0,
+      readCashReconciliations:()=>[{shift_id:randomUUID(),cash_register_code:"CAJA-1",
+        closed_at:new Date().toISOString(),currency_code:"COP",expected_cash:"100.000000",counted_amount:"90.000000",difference_amount:"-10.000000"}],
+    } as unknown as SqliteAdminMetricsStore),
     registerCashPayment: new RegisterCashPaymentUseCase(null as never),
     registerProduct: new RegisterProductUseCase(null as never),
     upsertFoodPolicy: new UpsertFoodPolicyUseCase(null as never),
@@ -185,6 +195,30 @@ describe("local operator backend authorization",()=>{
     const response=handler.handle({protocol_version:"1.0.0",message_type:"cart.waiting.list",request_id:randomUUID(),correlation_id:randomUUID(),payload_schema_version:"1.0.0",payload:{}},"A");
     expect(response).toMatchObject({status:"REJECTED",result_code:"UNAUTHORIZED",result:{carts:[]}});
   });
+  it("redacts expected cash and difference in the service response to a cashier",async()=>{
+    const {sessions,handler}=setup("CAJERO",Date.now,null,true);
+    await sessions.login("A","operator","valid");
+    const shiftId=randomUUID();
+    const req=CashShiftCloseRequestSchema.parse({protocol_version:"1.0.0",message_type:"cash.shift.close",
+      request_id:randomUUID(),correlation_id:randomUUID(),operation_id:randomUUID(),idempotency_key:randomUUID(),
+      payload_schema_version:"1.0.0",payload:{shift_id:shiftId,counted_amount:"90.000000",expected_version:1}});
+    expect(CashShiftCloseResponseSchema.parse(handler.handle(req,"A")).result).toEqual({
+      outcome:"CLOSED",shift_id:shiftId,counted_amount:"90.000000",expected_cash:null,difference_amount:null,
+    });
+  });
+
+  it.each([
+    ["CAJERO",false],["SUPERADMINISTRADOR",false],["SUPERVISOR",true],["ADMINISTRADOR",true],
+  ] as const)("allows privileged cash reconciliation for %s only when explicitly assigned",async(role,allowed)=>{
+    const {sessions,handler}=setup(role);
+    await sessions.login("A","operator","valid");
+    const req=AdminMetricsGetRequestSchema.parse({protocol_version:"1.0.0",message_type:"admin.metrics.get",
+      request_id:randomUUID(),correlation_id:randomUUID(),payload_schema_version:"1.0.0",payload:{include_cash_reconciliations:true}});
+    const response=AdminMetricsGetResponseSchema.parse(handler.handle(req,"A"));
+    expect(response.status).toBe(allowed?"SUCCEEDED":"REJECTED");
+    expect(response.result?.cash_reconciliations?.[0]?.difference_amount).toBe(allowed?"-10.000000":undefined);
+  });
+
   it("ADMINISTRADOR local no recibe grants REPORTING_* (Central debe concederlos)", async () => {
     const {sessions,read}=setup("ADMINISTRADOR"); await sessions.login("A","operator","valid");
     const permissions = read("A").result!.permissions;

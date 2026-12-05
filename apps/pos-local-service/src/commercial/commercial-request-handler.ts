@@ -1394,8 +1394,7 @@ export class CommercialRequestHandler {
     }
 
     const result = this.commercial.getAdminMetrics.execute(
-      this.scope(),
-      authenticated.snapshot,
+      this.scope(), authenticated.snapshot, new Date(), request.payload.include_cash_reconciliations === true,
     );
     if (result.kind === "UNAUTHORIZED") {
       return rejected(request, "UNAUTHORIZED", empty);
@@ -2050,14 +2049,14 @@ export class CommercialRequestHandler {
       return succeeded(request, "CLOSED", {
         outcome: "CLOSED",
         shift_id: result.shiftId,
-        expected_cash: result.expectedCash,
+        expected_cash: null,
         counted_amount: result.countedAmount,
-        difference_amount: result.differenceAmount,
+        difference_amount: null,
       });
     }
 
-    // `IDEMPOTENT` no reconstruye importes: `MIGRATION_009` no persiste el
-    // conteo. Es el hallazgo `M3` del gate de `4D`, expresado y no disimulado.
+    // A replay acknowledges the same close; it never returns the reconciliation.
+    // The original audit record is read separately with a dedicated permission.
     if (result.kind === "IDEMPOTENT") {
       return succeeded(request, "IDEMPOTENT", {
         outcome: "IDEMPOTENT",

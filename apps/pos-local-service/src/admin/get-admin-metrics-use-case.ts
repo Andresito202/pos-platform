@@ -31,6 +31,7 @@ export interface AdminMetricsResult {
   readonly sales_completed_today_amount: string | null;
   readonly inventory_tracked_count: number | null;
   readonly cash_open_shift_count: number | null;
+  readonly cash_reconciliations?: ReturnType<SqliteAdminMetricsStore["readCashReconciliations"]>;
   readonly payments_confirmed_count: number | null;
   readonly payments_confirmed_amount: string | null;
   readonly payments_confirmed_cash_amount: string | null;
@@ -49,6 +50,7 @@ export class GetAdminMetricsUseCase {
     scope: SyncScope,
     authSnapshot: StoredAuthorizationSnapshot,
     at: Date = new Date(),
+    includeCashReconciliations = false,
   ): { kind: "UNAUTHORIZED" } | { kind: "AVAILABLE"; metrics: AdminMetricsResult } {
     const actor = createActor("USER", authSnapshot.claims.user_id);
     const operationScope = createOperationScope(scope.tenantId, scope.companyId, scope.branchId);
@@ -59,13 +61,15 @@ export class GetAdminMetricsUseCase {
       actor, permission, scope: operationScope, at, assignments,
     }).allowed;
 
-    const canAudit = allowed(CanonicalPermission.AUDIT_EVENT_READ);
-    const canReadInventory = allowed(PERMISSION_ADMIN_INVENTORY_READ);
-    const canReadSales = allowed(PERMISSION_REPORTING_SALES_AGGREGATE_READ);
-    const canReadCash = allowed(PERMISSION_REPORTING_CASH_AGGREGATE_READ);
-    const canReadPayments = allowed(PERMISSION_REPORTING_PAYMENTS_AGGREGATE_READ);
+    const canReconcile = includeCashReconciliations && allowed(CanonicalPermission.CASH_SHIFT_RECONCILIATION_READ);
+    if (includeCashReconciliations && !canReconcile) return { kind: "UNAUTHORIZED" };
+    const canAudit = !includeCashReconciliations && allowed(CanonicalPermission.AUDIT_EVENT_READ);
+    const canReadInventory = !includeCashReconciliations && allowed(PERMISSION_ADMIN_INVENTORY_READ);
+    const canReadSales = !includeCashReconciliations && allowed(PERMISSION_REPORTING_SALES_AGGREGATE_READ);
+    const canReadCash = !includeCashReconciliations && allowed(PERMISSION_REPORTING_CASH_AGGREGATE_READ);
+    const canReadPayments = !includeCashReconciliations && allowed(PERMISSION_REPORTING_PAYMENTS_AGGREGATE_READ);
 
-    if (!canAudit && !canReadInventory && !canReadSales && !canReadCash && !canReadPayments) {
+    if (!canAudit && !canReadInventory && !canReadSales && !canReadCash && !canReadPayments && !canReconcile) {
       return { kind: "UNAUTHORIZED" };
     }
 
@@ -84,6 +88,7 @@ export class GetAdminMetricsUseCase {
         sales_completed_today_amount: salesToday?.amount ?? null,
         inventory_tracked_count: inventory,
         cash_open_shift_count: cash,
+        ...(canReconcile ? { cash_reconciliations: this.store.readCashReconciliations(scope) } : {}),
         payments_confirmed_count: payments?.confirmed_count ?? null,
         payments_confirmed_amount: payments?.confirmed_amount ?? null,
         payments_confirmed_cash_amount: payments?.confirmed_cash_amount ?? null,

@@ -12,10 +12,11 @@ export type LocalOperatorRole =
 
 export const ROLE_SCREEN_ORDER: Readonly<Record<LocalOperatorRole, readonly string[]>> = {
   CAJERO: ["sales", "customers", "catalog", "receipts", "fiscal"],
-  SUPERVISOR: ["inventory", "payment-review", "catalog", "customers", "receipts", "fiscal"],
+  SUPERVISOR: ["inventory", "payment-review", "cash-reconciliation", "catalog", "customers", "receipts", "fiscal"],
   ADMINISTRADOR: [
     "dashboard",
     "reports",
+    "cash-reconciliation",
     "admin-audit",
     "payment-review",
     "catalog",

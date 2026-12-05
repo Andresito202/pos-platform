@@ -295,14 +295,8 @@ export const CashShiftCloseOutcomeSchema = z.enum([
   "IDEMPOTENCY_CONFLICT",
 ]);
 
-/**
- * Los tres importes se pueblan sólo en `CLOSED`.
- *
- * En `IDEMPOTENT` son nulos: `BLOQUE 4D` no persiste `counted_amount` en la
- * fila del turno —no existe tabla de arqueo en `MIGRATION_009`— de modo que un
- * reintento no puede reconstruirlos. Es la decisión V1 registrada como `M3` en
- * el gate de `4D`, y el contrato la expresa en vez de fingir un dato ausente.
- */
+/** Blind close acknowledges only the submitted amount. Legacy amount fields
+ * stay nullable for wire compatibility; the service never fills them here. */
 export const CashShiftCloseResultSchema = z.strictObject({
   outcome: CashShiftCloseOutcomeSchema,
   shift_id: UuidSchema.nullable(),
@@ -1744,13 +1738,25 @@ export const LicenseOffersListRequestSchema=createRequestEnvelopeSchema(z.strict
 export const LicenseOffersListResultSchema=z.strictObject({outcome:z.enum(["AVAILABLE","UNAVAILABLE","UNAUTHORIZED"]),catalog:PublicLicenseCatalogSchema.nullable()});
 export const LicenseOffersListResponseSchema=createResponseEnvelopeSchema(LicenseOffersListResultSchema);
 export const AdminMetricsGetRequestSchema = createRequestEnvelopeSchema(
-  z.strictObject({}),
+  z.strictObject({ include_cash_reconciliations: z.literal(true).optional() }),
 ).safeExtend({ message_type: z.literal("admin.metrics.get") })
   .superRefine(forbidCallerAssertedIdentity);
+
+const CashSignedAmount = z.string().regex(/^-?(?:0|[1-9]\d{0,14})\.\d{6}$/);
+export const CashShiftReconciliationSchema = z.strictObject({
+  shift_id: UuidSchema,
+  cash_register_code: z.string().min(1).max(200),
+  closed_at: UtcDateTimeSchema,
+  currency_code: CurrencyCodeSchema,
+  expected_cash: CashSignedAmount,
+  counted_amount: NonNegativeScale6Schema,
+  difference_amount: CashSignedAmount,
+});
 
 export const AdminMetricsGetResultSchema = z.strictObject({
   outcome: z.literal("AVAILABLE"),
   reporting_scope: z.strictObject({ company_id: UuidSchema, branch_id: UuidSchema }).optional(),
+  cash_reconciliations: z.array(CashShiftReconciliationSchema).max(25).optional(),
   /** Historical cumulative COMPLETED sales in the installation branch scope. */
   sales_completed_count: z.number().int().nonnegative().nullable(),
   sales_completed_amount: NonNegativeScale6Schema.nullable(),

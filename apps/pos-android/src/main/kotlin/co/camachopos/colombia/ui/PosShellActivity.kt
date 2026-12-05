@@ -153,15 +153,30 @@ class PosShellActivity : Activity() {
             val expected = field("Versión esperada al cerrar")
             addView(shiftId)
             addView(expected)
+            val counted = field("Efectivo contado")
+            addView(counted)
             addView(primaryButton("Cerrar turno") {
+                val declared = counted.text.toString().trim().replace(',', '.')
+                if (!Regex("""(?:0|[1-9][0-9]{0,14})(?:[.][0-9]{1,6})?""").matches(declared)) {
+                    showResult(JSONObject().put("error", JSONObject().put("user_message", "Ingresa un conteo válido. Si no hay efectivo, escribe 0.")))
+                    return@primaryButton
+                }
+                val canonical = declared.substringBefore('.') + "." + declared.substringAfter('.', "").padEnd(6, '0')
                 client?.invoke(
                     "cash.shift.close",
                     JSONObject()
                         .put("shift_id", shiftId.text.toString().trim())
                         .put("expected_version", expected.text.toString().trim().toIntOrNull() ?: 1)
-                        .put("counted_amount", amount.text.toString().trim().ifBlank { "0.000000" }),
+                        .put("counted_amount", canonical),
                     idempotent = true,
-                ) { showResult(it) }
+                ) {
+                    val outcome = it.optJSONObject("result")?.optString("outcome")
+                    if (it.optString("status") == "SUCCEEDED" && (outcome == "CLOSED" || outcome == "IDEMPOTENT")) {
+                        showResult(JSONObject().put("status", "SUCCEEDED").put("error", JSONObject().put("user_message", "Turno cerrado. Conteo registrado.")))
+                    } else {
+                        showResult(JSONObject().put("error", JSONObject().put("user_message", "No se confirmó el cierre. Revisa el turno y el conteo.")))
+                    }
+                }
             })
         }
     }

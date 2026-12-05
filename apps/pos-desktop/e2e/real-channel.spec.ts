@@ -453,13 +453,10 @@ test("un cajero vende de verdad: Electron real → canal real → servicio real"
   await page.getByTestId("close-shift-button").click();
   await expect(page.getByTestId("shift-close-result")).toBeVisible({ timeout: 15_000 });
 
-  // El arqueo lo calcula el servicio. La pantalla lo muestra y no lo recalcula.
-  const expectedCash = await page.getByTestId("shift-expected-cash").textContent();
-  const countedAmount = await page.getByTestId("shift-counted-amount").textContent();
-  const difference = await page.getByTestId("shift-difference").textContent();
-  expect(countedAmount).toBe("0.000000");
-  expect(expectedCash).not.toBeNull();
-  expect(difference).not.toBeNull();
+  // No se exponen importes de conciliación en la vista del operador.
+  await expect(page.getByTestId("shift-counted-amount")).toHaveText("$0");
+  await expect(page.getByTestId("shift-expected-cash")).toHaveCount(0);
+  await expect(page.getByTestId("shift-difference")).toHaveCount(0);
 
   // El turno deja de estar abierto y la caja vuelve a admitir apertura: eso es
   // lo que convierte el POS en usable mas alla del primer dia.

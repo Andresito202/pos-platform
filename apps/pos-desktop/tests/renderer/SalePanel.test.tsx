@@ -517,7 +517,7 @@ describe("SalePanel · cierre de turno", () => {
     expect(CashShiftCloseRequestSchema.safeParse(envelope).success).toBe(true);
   });
 
-  it("muestra el arqueo tal como lo devuelve el servicio, sin restar en pantalla", async () => {
+  it("muestra sólo el efectivo declarado, incluso si un servicio anterior devuelve el arqueo", async () => {
     install({
       ...BASE_OVERRIDES,
       "cash.shift.open": succeeded({ outcome: "OPENED", shift_id: SHIFT, version: 1 }),
@@ -534,9 +534,9 @@ describe("SalePanel · cierre de turno", () => {
     fireEvent.click(screen.getByTestId("close-shift-button"));
     await waitFor(() => { expect(screen.getByTestId("shift-close-result")).toBeTruthy(); });
 
-    expect(screen.getByTestId("shift-expected-cash").textContent).toBe("50000.000000");
-    expect(screen.getByTestId("shift-counted-amount").textContent).toBe("48000.000000");
-    expect(screen.getByTestId("shift-difference").textContent).toBe("-2000.000000");
+    expect(screen.queryByTestId("shift-expected-cash")).toBeNull();
+    expect(screen.getByTestId("shift-counted-amount").textContent).toBe("$48.000");
+    expect(screen.queryByTestId("shift-difference")).toBeNull();
     // El turno deja de estar abierto y la caja vuelve a admitir apertura.
     expect(screen.queryByTestId("shift-open")).toBeNull();
     expect(screen.getByTestId("shift-close-result")).toBeTruthy();
@@ -545,23 +545,43 @@ describe("SalePanel · cierre de turno", () => {
     expect(screen.queryByTestId("shift-close-result")).toBeNull();
   });
 
+  it("reanuda un cierre sin respuesta con la misma clave y sin mostrar arqueo", async () => {
+    install(BASE_OVERRIDES);
+    const invocations: Array<string | undefined> = [];
+    vi.spyOn(window.posService,"cash.shift.close").mockImplementation(async request=>{
+      invocations.push(CashShiftCloseRequestSchema.parse(request).idempotency_key);
+      if(invocations.length===1)throw Error("respuesta de cierre perdida");
+      return succeeded({outcome:"IDEMPOTENT",shift_id:SHIFT,expected_cash:null,counted_amount:null,difference_amount:null});
+    });
+    render(<SalePanel />);
+    await openShift();
+    fireEvent.change(screen.getByTestId("counted-amount-input"),{target:{value:"9000"}});
+    fireEvent.click(screen.getByTestId("close-shift-button"));
+    fireEvent.click(await screen.findByTestId("retry-pending-operation"));
+    await screen.findByTestId("shift-close-result");
+    expect(invocations).toHaveLength(2);
+    expect(invocations[0]).toBeTruthy();
+    expect(invocations[1]).toBe(invocations[0]);
+    expect(screen.queryByTestId("shift-difference")).toBeNull();
+  });
+
   it("un cierre rechazado no cierra el turno ni se disfraza de éxito", async () => {
     install({
       ...BASE_OVERRIDES,
       "cash.shift.open": succeeded({ outcome: "OPENED", shift_id: SHIFT, version: 1 }),
-      "cash.shift.close": succeeded({
+      "cash.shift.close": {status:"REJECTED",result_code:"VERSION_CONFLICT",result:{
         outcome: "VERSION_CONFLICT", shift_id: null,
         expected_cash: null, counted_amount: null, difference_amount: null,
-      }),
+      }},
     });
     render(<SalePanel />);
     await openShift();
 
     fireEvent.change(screen.getByTestId("counted-amount-input"), { target: { value: "50000" } });
     fireEvent.click(screen.getByTestId("close-shift-button"));
-    await waitFor(() => { expect(screen.getByTestId("shift-close-rejected")).toBeTruthy(); });
+    await waitFor(() => { expect(screen.getByTestId("sale-error")).toBeTruthy(); });
 
-    expect(screen.getByTestId("shift-close-rejected").textContent).toBe("VERSION_CONFLICT");
+    expect(screen.getByTestId("sale-error").textContent).toBe("VERSION_CONFLICT");
     // El turno sigue abierto: cerrar sobre un estado obsoleto sería peor.
     expect(screen.getByTestId("shift-open")).toBeTruthy();
     expect(screen.queryByTestId("shift-close-result")).toBeNull();
