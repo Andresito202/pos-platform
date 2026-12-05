@@ -19,7 +19,7 @@ export class BusinessClient {
   private targetedOffersAllowed=false;
   get hasTargetedOffers(){return this.csrf!==null && this.targetedOffersAllowed;}
   get hasSession() { return this.csrf !== null; }
-  constructor(private readonly origin = window.location.origin, private readonly transport: typeof fetch = fetch) {
+  constructor(private readonly origin = window.location.origin, private readonly transport: typeof fetch = (input, init) => fetch(input, init)) {
     if (new URL(origin).protocol !== "https:" || new URL(origin).origin !== origin) throw Error("Abre la administración BUSINESS en Central HTTPS.");
   }
   private async post(path: string, body: unknown, signal?: AbortSignal, csrf = this.csrf): Promise<Record<string, unknown>> {

@@ -53,3 +53,11 @@ y puerto que exige el modo aislado de Central; recibe
 `TARGETED_MFA_TEST_ADMIN_URL` y `TARGETED_MFA_TEST_RUNTIME_URL`. Requiere las
 migraciones de identidad, roles, límite de login 036 y ofertas 045. No equivale
 a una certificación de un despliegue externo.
+
+Se comprobó además el recorrido en Chromium con el renderer compilado:
+pasos de autenticación con autenticadores virtuales enrolados solo para la
+prueba, publicación del 15 %, lectura en el panel empresarial a 390 px y
+retiro desde Superadministración. La prueba detectó que la invocación nativa
+de `fetch` del cliente BUSINESS perdía su receptor válido y no permitía
+iniciar sesión en Chromium; se corrigió el transporte sin cambiar cookies,
+permisos ni MFA. La regresión tiene prueba unitaria.
