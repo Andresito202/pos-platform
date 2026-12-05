@@ -23,8 +23,8 @@ export function BusinessOfferAlerts({client}:{client:Pick<BusinessClient,"offerA
     return()=>{document.removeEventListener("visibilitychange",refresh);clearInterval(interval);request.current?.abort();request.current=null;};
   },[load]);
   const unread=value?.unreadCount??0;
-  return <section className="pos-admin-surface" aria-label="Alertas comerciales">
-    <div role="status" aria-live="polite">{unread>0?`Tienes ${unread} oferta(s) nueva(s) sin leer.`:""}</div>
+  return <section className="pos-admin-surface pos-offer-alerts" aria-label="Alertas comerciales">
+    <div role="status" aria-live="polite">{unread===1?"Tienes 1 oferta nueva sin leer.":unread>1?`Tienes ${unread} ofertas nuevas sin leer.`:""}</div>
     {unread>0&&<button type="button" onClick={()=>{if(panel.current)panel.current.open=true;}}>Ver ofertas nuevas</button>}
     {error&&<p role="alert">No pudimos actualizar las alertas. Verifica tu conexión o tu sesión.</p>}
     <details ref={panel}>

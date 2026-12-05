@@ -8,6 +8,7 @@ type Preview=Awaited<ReturnType<Props["client"]["previewCampaign"]>>;
 type History=Awaited<ReturnType<Props["client"]["campaignHistory"]>>["campaigns"];
 const key=(x:{tenantId:string;companyId:string})=>x.tenantId+"/"+x.companyId;
 const modeLabel={ONE:"Un comercio",SELECTED:"Varios comercios",ALL:"Todos los comercios activos"};
+const commerceCount=(n:number)=>n===1?"1 comercio":`${n} comercios`;
 const stateLabel={ACTIVE:"Vigente",EXPIRED:"Vencida",REVOKED:"Retirada"};
 const dates=new Intl.DateTimeFormat("es-CO",{dateStyle:"medium",timeStyle:"short",timeZone:"America/Bogota"});
 
@@ -48,7 +49,7 @@ export function PlatformOfferCampaigns({client}:Props):React.JSX.Element{
       const result=await client.publishCampaign(input);
       setPending(null);invalidate();
       setHistory(rows=>[result,...rows.filter(x=>x.id!==result.id)].slice(0,30));
-      setNotice(`Publicación confirmada para ${result.recipientCount} comercio(s). No se emitieron cobros.`);
+      setNotice(`Publicación confirmada para ${commerceCount(result.recipientCount)}. No se emitieron cobros.`);
     }catch(e){
       if(!retry&&e instanceof PlatformRequestError&&e.status>=400&&e.status<500){
         setPending(null);invalidate();
@@ -95,9 +96,9 @@ export function PlatformOfferCampaigns({client}:Props):React.JSX.Element{
       </fieldset>
       <button disabled={busy||pending!==null}>Revisar destinatarios y oferta</button>
     </form>
-    {preview&&<section className="pos-admin-surface" aria-label="Vista previa de la campaña">
+    {preview&&<section className="pos-admin-surface pos-campaign-preview" aria-label="Vista previa de la campaña">
       <h3>{preview.draft.offer.title} · {preview.draft.offer.discountPercent} % propuesto</h3>
-      <p>{modeLabel[preview.draft.audience.mode]} · {preview.result.recipients.length} destinatario(s) · Hasta {dates.format(new Date(preview.draft.offer.expiresAt))}</p>
+      <p>{modeLabel[preview.draft.audience.mode]} · {commerceCount(preview.result.recipients.length)} · Vence el {dates.format(new Date(preview.draft.offer.expiresAt))} (Colombia)</p>
       <p>{preview.draft.offer.terms}</p>
       <ul style={{maxHeight:"12rem",overflow:"auto"}}>{preview.result.recipients.map(r=><li key={key(r)}>{r.companyName} · {r.organizationName}</li>)}</ul>
       <label><input type="checkbox" disabled={busy||pending!==null} checked={confirmed} onChange={e=>setConfirmed(e.currentTarget.checked)}/> Confirmo la oferta y estos destinatarios</label>
@@ -109,7 +110,7 @@ export function PlatformOfferCampaigns({client}:Props):React.JSX.Element{
     {notice&&<p role="status">{notice}</p>}{error&&<p role="alert">{error}</p>}
     {!!history.length&&<section aria-label="Historial de campañas"><h3>Publicaciones recientes</h3>
       <ul>{history.map(row=><li key={row.id}>
-        <strong>{row.title}</strong> · {row.recipientCount} comercio(s) · {stateLabel[row.status]}
+        <strong>{row.title}</strong> · {commerceCount(row.recipientCount)} · {stateLabel[row.status]}
         {row.status==="ACTIVE"&&(revoke===row.id?<button type="button" disabled={busy||pending!==null} onClick={()=>void run(async()=>{
           const value=await client.revokeCampaign(row.id);setHistory(items=>items.map(x=>x.id===value.id?value:x));setRevoke(null);setNotice("Campaña retirada para todos sus destinatarios.");
         })}>Confirmar retiro de la campaña</button>:<button type="button" disabled={busy||pending!==null} onClick={()=>setRevoke(row.id)}>Retirar campaña</button>)}

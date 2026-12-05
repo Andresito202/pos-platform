@@ -31,7 +31,7 @@ describe.skipIf(!adminUrl || !runtimeUrl)("targeted offers with real HTTPS and W
     try {
       const tenant=uuidV7(), secondTenant=uuidV7(), company=uuidV7(), otherCompany=uuidV7(), acrossCompany=uuidV7();
       await admin.query(`INSERT INTO tenancy.tenants(id,name,status,created_at,updated_at)
-        VALUES($1,'Fixture only','ACTIVE',now(),now()),($2,'Second fixture','ACTIVE',now(),now())`,[tenant,secondTenant]);
+        VALUES($1,'Organización de prueba A','ACTIVE',now(),now()),($2,'Organización de prueba B','ACTIVE',now(),now())`,[tenant,secondTenant]);
       for(const [id,scopeId,name] of [[company,tenant,"Comercio de prueba A"],[otherCompany,tenant,"Comercio de prueba B"],[acrossCompany,secondTenant,"Comercio de prueba C"]]){
         await admin.query(`INSERT INTO organization.companies(id,tenant_id,trade_name,timezone,currency_code,status,created_at,updated_at)
           VALUES($1,$2,$3,'America/Bogota','COP','ACTIVE',now(),now())`,[id,scopeId,name]);
