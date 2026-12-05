@@ -1,3 +1,6 @@
+import { CAMPAIGN_ACTIONS, CAMPAIGN_ROOT, GlobalOfferCampaigns, type CampaignAction } from "./commercial-offer-campaigns.js";
+import { TARGETED_OFFER_GLOBAL_ROUTES, TARGETED_OFFER_GLOBAL_PREFIX } from "@pos-platform/contracts";
+import { GlobalTargetedOffers, TargetedOfferRejection } from "./targeted-commercial-offers.js";
 import { InitializeTenant } from "@pos-platform/application";
 import { PostgresOnboardingRepository, type PoolClient } from "@pos-platform/database-postgres";
 import { requireLicenseAdministrator } from "./license-administration.js";
@@ -33,7 +36,7 @@ export interface GlobalAdministrationHttpLimits{
  * GLOBAL cookies cannot authorize BUSINESS, and request IDs never authenticate. */
 export function createGlobalAdministrationHandler(input:{pool:Pool;policy:GlobalAdministrationPolicy;limits:GlobalAdministrationHttpLimits;
   fulfillmentPolicies?:readonly FulfillmentPolicyReferences[];subscriptionCollection?:SubscriptionCollectionBinding;
-  factusPay?:SubscriptionFactusPayGateway|null;licenseAuthority?:LicenseCapacityAuthority;
+  factusPay?:SubscriptionFactusPayGateway|null;licenseAuthority?:LicenseCapacityAuthority;targetedOffersEnabled?:boolean;offerCampaignsEnabled?:boolean;offerAcceptancesEnabled?:boolean;renewalCollectionEnabled?:boolean;
   subscriptionFulfillment?:SubscriptionLicenseFulfillment|null;turnstileSecret?:string|null;turnstileSiteKey?:string|null}){
   const {policy,limits}=input;
   if(!Object.values(limits).every(n=>Number.isSafeInteger(n)&&n>0))throw Error("GLOBAL_HTTP_EXPLICIT_LIMITS_REQUIRED");
@@ -47,8 +50,10 @@ export function createGlobalAdministrationHandler(input:{pool:Pool;policy:Global
     lockTimeoutMs:policy.lockTimeoutMs,statementTimeoutMs:policy.statementTimeoutMs};
   // HTTP GLOBAL path stays session-bound; autonomous SERVICE issue is the fulfillment worker.
   const licenses=new SubscriptionLicenseContracts(input.pool,input.fulfillmentPolicies??null,licenseLimits,null);
-  const quotes=new SubscriptionQuoteContracts(input.pool,input.fulfillmentPolicies??null,input.subscriptionCollection??null,licenseLimits,input.factusPay??null);
+  const quotes=new SubscriptionQuoteContracts(input.pool,input.fulfillmentPolicies??null,input.subscriptionCollection??null,licenseLimits,input.factusPay??null,input.renewalCollectionEnabled===true);
   const fulfillment=input.subscriptionFulfillment??null;
+  const targetedOffers=input.targetedOffersEnabled?new GlobalTargetedOffers(input.pool,policy):null;
+  const campaigns=input.offerCampaignsEnabled?new GlobalOfferCampaigns(input.pool,policy,input.offerAcceptancesEnabled===true):null;
   const pending=new Map<string,{email:string;challenge:string;csrf:string;expiresAt:number}>();
   let starting=0;
   const flowCookie=(value:string,age:number)=>`${FLOW}=${value}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${age}`;
@@ -190,12 +195,41 @@ export function createGlobalAdministrationHandler(input:{pool:Pool;policy:Global
         sendCommercialJson(res,200,result);
         return;
       }
+      if (targetedOffers && path && TARGETED_OFFER_GLOBAL_ROUTES.includes(path)) {
+        const actor = await sessions.authorize(request, CentralAdministrationOperation.TENANT_INITIALIZE);
+        if (!actor) { sendCommercialJson(res,403,{code:"TARGETED_OFFER_AUTHORITY_REQUIRED"}); return; }
+        try {
+          const result = await targetedOffers.execute(actor,path.slice(TARGETED_OFFER_GLOBAL_PREFIX.length),b);
+          sendCommercialJson(res,200,result);
+        } catch (error) {
+          if (!(error instanceof TargetedOfferRejection)) throw error;
+          sendCommercialJson(res,error.status,{code:error.code});
+        }
+        return;
+      }
+      if (campaigns && path?.startsWith(CAMPAIGN_ROOT)) {
+        const action=path.slice(CAMPAIGN_ROOT.length) as CampaignAction;
+        if(!CAMPAIGN_ACTIONS.includes(action)){sendCommercialJson(res,404,{code:"GLOBAL_NOT_FOUND"});return;}
+        const actor=await sessions.authorize(request,CentralAdministrationOperation.TENANT_INITIALIZE);
+        if(!actor){sendCommercialJson(res,403,{code:"CAMPAIGN_AUTHORITY_REQUIRED"});return;}
+        try{sendCommercialJson(res,200,await campaigns.execute(actor,action,b));}
+        catch(error){
+          if(!(error instanceof TargetedOfferRejection))throw error;
+          sendCommercialJson(res,error.status,{code:error.code});
+        }
+        return;
+      }
       const allowed=["/v1/platform/session","/v1/platform/license-offers/list","/v1/platform/license-offers/catalog","/v1/platform/license-offers/save","/v1/platform/license-offers/set-entitlements","/v1/platform/license-offers/publish","/v1/platform/subscription-quotes/create","/v1/platform/subscription-quotes/pending","/v1/platform/subscription-quotes/recover-collection","/v1/platform/subscription-quotes/verify-payment","/v1/platform/subscription-quotes/confirm-bank-manual","/v1/platform/subscription-quotes/fulfillment-status","/v1/platform/licenses/issue","/v1/platform/licenses/allocate","/v1/platform/licenses/revoke-activation","/v1/platform/licenses/activations","/v1/platform/licenses/assignment-context"];
       if(!allowed.includes(path??"")){sendCommercialJson(res,404,{code:"GLOBAL_NOT_FOUND"});return;}
       const session=await sessions.authorize(request,(path==="/v1/platform/licenses/revoke-activation"||path==="/v1/platform/licenses/activations")?CentralAdministrationOperation.LICENSE_REVOKE:
         path?.startsWith("/v1/platform/licenses/")||path?.startsWith("/v1/platform/subscription-quotes/")?CentralAdministrationOperation.LICENSE_ISSUE:CanonicalPermission.LICENSE_PLAN_MANAGE);
       if(!session){sendCommercialJson(res,401,{code:"GLOBAL_AUTHORIZATION_REJECTED"});return;}
-      if(path==="/v1/platform/session"&&exact(b,[])){sendCommercialJson(res,200,{authenticated:true,scope:"GLOBAL",permissions:[CanonicalPermission.LICENSE_PLAN_MANAGE]});return;}
+      if(path==="/v1/platform/session"&&exact(b,[])){const publishTargetedOffers = (targetedOffers || campaigns) && await sessions.authorize(request, CentralAdministrationOperation.TENANT_INITIALIZE);
+        sendCommercialJson(res,200,{authenticated:true,scope:"GLOBAL",permissions:[CanonicalPermission.LICENSE_PLAN_MANAGE],
+          ...(publishTargetedOffers && targetedOffers ? {targetedOffers:true} : {}),
+          ...(publishTargetedOffers && campaigns ? {offerCampaigns:true} : {}),
+          ...(publishTargetedOffers && campaigns && input.offerAcceptancesEnabled ? {offerAcceptances:true} : {}),
+          ...(input.renewalCollectionEnabled ? {renewalCollection:true} : {})});return;}
       if(path==="/v1/platform/license-offers/list"&&exact(b,[])){sendCommercialJson(res,200,{offers:await offers.published()});return;}
       if(path==="/v1/platform/license-offers/catalog"&&exact(b,[])){sendCommercialJson(res,200,{offers:await offers.administrativeCatalog(session)});return;}
       if(path==="/v1/platform/license-offers/save"&&exact(b,["offer","expectedVersion","correlationId"])){
@@ -260,6 +294,10 @@ export function createGlobalAdministrationHandler(input:{pool:Pool;policy:Global
       }
       if(path==="/v1/platform/subscription-quotes/confirm-bank-manual"){
         const confirmed=await quotes.confirmBankManual(session,b);
+        if(confirmed.renewedLicenseId){
+          sendCommercialJson(res,200,{...confirmed,licenseId:confirmed.renewedLicenseId,contractStatus:"ACTIVE",
+            activationStatus:"RENEWAL_READY_TO_DOWNLOAD",licenseIdempotent:confirmed.idempotent});return;
+        }
         const correlationId=typeof b.correlation_id==="string"?b.correlation_id:uuidV7();
         if(fulfillment){
           await fulfillment.enqueueConfirmedPayment({

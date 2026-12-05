@@ -2,7 +2,7 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { LocalDatabase } from "@pos-platform/database-sqlite";
 import { LICENSE_LOCAL_ACCEPTANCE_PATH, LicenseCapacityClaimsSchema, type LicenseCapacityClaims } from "@pos-platform/contracts";
 import {
@@ -10,6 +10,7 @@ import {
   compositeLicenseCapacitySealStore,
   fileLicenseCapacitySealStore,
   readLicenseCapacityProvision,
+  licenseCapacitySuccessorPath,
 } from "../src/security/license-capacity-gate.js";
 import { LocalSecurityLifecycle } from "../src/security/security-lifecycle.js";
 import { acknowledgeLicenseLocalAcceptance, downloadLicenseCapacity } from "../src/security/license-capacity-download.js";
@@ -113,6 +114,54 @@ it("accepts a downloaded signed license only for its assigned branch and registe
   await expect(acknowledgeLicenseLocalAcceptance(acknowledgment, acceptanceTransport)).resolves.toEqual(receipt);
   await expect(acknowledgeLicenseLocalAcceptance(acknowledgment, async () => Response.json({ ...receipt, activationId: id(23) })))
     .rejects.toThrow("LICENSE_LOCAL_ACCEPTANCE_ACK_MISMATCH");
+});
+
+it("retains the current signed permission until its replacement is usable", async () => {
+  const f=fixture();
+  const now=new Date("2026-10-26T12:00:00Z");
+  vi.useFakeTimers({toFake:["Date"]});
+  vi.setSystemTime(now);
+  try{
+    expect(f.gate().authorize(scope,id(8))).toBeNull();
+    const renewed={...f.claims,license_version:2,issued_at:now.toISOString(),
+      not_before:"2026-10-26T23:59:00Z",expires_at:"2026-11-27T00:00:00Z"};
+    const provision=f.provision(renewed);
+    const request={origin:"https://central.example.dev",activationId:id(20),provisionFile:f.path,trustKeys:provision.keys,
+      binding:scope,allocation:{branchId:scope.branchId,registerId:id(8)},database:f.db,
+      provider:{
+        async licenseActivationAuthorization(input:{activationId:string;requestId:string;correlationId:string}) {
+          return {...input,body:JSON.stringify({activationId:input.activationId}),authorization:"test-proof"};
+        },
+        requireVerifiedCredentialId:()=>id(21),
+      },
+      timeoutMs:1000,signal:new AbortController().signal};
+    const transport=async()=>Response.json({artifact:provision.artifact});
+    const gap=()=>Response.json({artifact:f.provision({...renewed,not_before:"2026-10-27T00:01:00Z"}).artifact});
+    await expect(downloadLicenseCapacity(request,async()=>gap())).rejects.toThrow("LICENSE_RENEWAL_CONTINUITY_REJECTED");
+    expect(await downloadLicenseCapacity(request,transport)).toMatchObject({status:"STAGED",usableNow:false});
+    expect(readLicenseCapacityProvision(f.path)?.artifact.claims.license_version).toBe(1);
+    expect(f.gate().authorize(scope,id(8))).toBeNull();
+    const cutover="2026-10-26T23:59:00Z";
+    vi.setSystemTime(new Date(cutover));f.setTime(cutover);
+    // A corrupt staged copy cannot become authority or shut down the still
+    // valid current version. Restore the previously downloaded signed bytes.
+    const stagedPath=licenseCapacitySuccessorPath(f.path);
+    writeFileSync(stagedPath,JSON.stringify({...provision.artifact,claims:{...renewed,expires_at:"2027-11-27T00:00:00Z"}}));
+    expect(readLicenseCapacityProvision(f.path)?.artifact.claims.license_version).toBe(1);
+    expect(f.gate().authorize(scope,id(8))).toBeNull();
+    writeFileSync(stagedPath,JSON.stringify(provision.artifact));
+    // No network fetch is needed at the actual cutover.
+    f.restart();
+    expect(f.gate().authorize(scope,id(8))).toBeNull();
+    expect(readLicenseCapacityProvision(f.path)?.artifact.claims.license_version).toBe(2);
+    const old=async()=>Response.json({artifact:f.provision().artifact});
+    await expect(downloadLicenseCapacity({...request,database:f.db},old)).rejects.toThrow("LICENSE_DOWNLOAD_ROLLBACK_OR_CONFLICT");
+    f.restart();
+    const after="2026-10-27T00:03:00Z";
+    vi.setSystemTime(new Date(after));f.setTime(after);
+    expect(f.gate().authorize(scope,id(8))).toBeNull();
+    expect(readLicenseCapacityProvision(f.path)?.artifact.claims.license_version).toBe(2);
+  }finally{vi.useRealTimers();}
 });
 
 it("capacity: enforces signature, key revocation, tenant/company/branch/device and expiration",()=>{

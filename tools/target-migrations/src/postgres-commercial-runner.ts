@@ -102,9 +102,39 @@ export const POSTGRES_042_DESCRIPTOR = {
   dependencies: [POSTGRES_033_DESCRIPTOR.migrationId, POSTGRES_038_DESCRIPTOR.migrationId],
 };
 
-type CommercialMigrationTarget="COMMERCIAL_ORDER_ACTIVATION"|"MERCHANT_PAYMENT_NOTICES"|"FISCAL_DOCUMENT_PACKAGES"|"CENTRAL_RATE_LIMIT"|"COMMERCIAL_PORTAL_BRIDGE"|"LOGIN_ABUSE_BUDGET"|"SUBSCRIPTION_FULFILLMENT"|"REPORTING_PERMISSIONS"|"CASH_REGISTER_BINDINGS"|"TENANT_INITIALIZATION"|"BUSINESS_OWNER"|"COMMERCIAL_AUTHORIZATION"|"CASH_REGISTER_MASTER"|"AUTHENTICATION"|"LICENSING"|"FACTUS_PAY"|"SUBSCRIPTIONS"|"SUBSCRIPTION_PAYMENTS"|"GLOBAL_ADMINISTRATION"|"LICENSE_ACTIVATIONS"|"LICENSE_CATALOG";
+export const POSTGRES_045_DESCRIPTOR = descriptor(
+  "045_targeted_commercial_offers", POSTGRES_032_DESCRIPTOR.migrationId,
+  ["subscriptions.targeted_commercial_offers"], "subscriptions",
+);
+
+export const POSTGRES_046_DESCRIPTOR = descriptor(
+  "046_commercial_offer_campaigns", POSTGRES_045_DESCRIPTOR.migrationId,
+  ["subscriptions.commercial_offer_campaigns", "subscriptions.commercial_offer_alert_reads"], "subscriptions",
+);
+
+export const POSTGRES_047_DESCRIPTOR = descriptor(
+  "047_commercial_offer_acceptances", POSTGRES_046_DESCRIPTOR.migrationId,
+  ["subscriptions.commercial_offer_acceptances"], "subscriptions",
+);
+
+export const POSTGRES_048_DESCRIPTOR = descriptor(
+  "048_subscription_renewal_reservations", POSTGRES_047_DESCRIPTOR.migrationId,
+  ["subscriptions.subscription_renewal_reservations"], "subscriptions",
+);
+
+export const POSTGRES_049_DESCRIPTOR = descriptor(
+  "049_subscription_renewal_collection", POSTGRES_048_DESCRIPTOR.migrationId,
+  ["subscriptions.subscription_renewal_collections","subscriptions.subscription_renewal_settlements","licensing.license_capacity_successors"], "subscriptions",
+);
+
+type CommercialMigrationTarget="SUBSCRIPTION_RENEWAL_COLLECTION"|"SUBSCRIPTION_RENEWAL_RESERVATIONS"|"COMMERCIAL_OFFER_ACCEPTANCES"|"COMMERCIAL_OFFER_CAMPAIGNS"|"TARGETED_COMMERCIAL_OFFERS"|"COMMERCIAL_ORDER_ACTIVATION"|"MERCHANT_PAYMENT_NOTICES"|"FISCAL_DOCUMENT_PACKAGES"|"CENTRAL_RATE_LIMIT"|"COMMERCIAL_PORTAL_BRIDGE"|"LOGIN_ABUSE_BUDGET"|"SUBSCRIPTION_FULFILLMENT"|"REPORTING_PERMISSIONS"|"CASH_REGISTER_BINDINGS"|"TENANT_INITIALIZATION"|"BUSINESS_OWNER"|"COMMERCIAL_AUTHORIZATION"|"CASH_REGISTER_MASTER"|"AUTHENTICATION"|"LICENSING"|"FACTUS_PAY"|"SUBSCRIPTIONS"|"SUBSCRIPTION_PAYMENTS"|"GLOBAL_ADMINISTRATION"|"LICENSE_ACTIVATIONS"|"LICENSE_CATALOG";
 function migrations(target:CommercialMigrationTarget){
   if(target==="COMMERCIAL_ORDER_ACTIVATION")return [POSTGRES_042_DESCRIPTOR];
+  if(target==="SUBSCRIPTION_RENEWAL_COLLECTION")return [POSTGRES_049_DESCRIPTOR];
+  if(target==="SUBSCRIPTION_RENEWAL_RESERVATIONS")return [POSTGRES_048_DESCRIPTOR];
+  if(target==="COMMERCIAL_OFFER_ACCEPTANCES")return [POSTGRES_047_DESCRIPTOR];
+  if(target==="COMMERCIAL_OFFER_CAMPAIGNS")return [POSTGRES_046_DESCRIPTOR];
+  if(target==="TARGETED_COMMERCIAL_OFFERS")return [POSTGRES_045_DESCRIPTOR];
   if(target==="MERCHANT_PAYMENT_NOTICES")return [POSTGRES_041_DESCRIPTOR];
   if(target==="FISCAL_DOCUMENT_PACKAGES")return [POSTGRES_039_DESCRIPTOR, POSTGRES_040_DESCRIPTOR];
   if(target==="CENTRAL_RATE_LIMIT")return [POSTGRES_037_DESCRIPTOR];
@@ -148,6 +178,16 @@ async function smoke(c:PoolClient,d:MigrationDescriptor){
     // 014 extends the existing Identity-central table, whose 001 contract uses
     // role grants rather than tenant RLS. It must not change that boundary.
     check(result.rows[0]?.owner==="pos_schema_owner"&&(d===POSTGRES_014_DESCRIPTOR||result.rows[0].rls&&result.rows[0].forced),`Commercial migration ownership/RLS mismatch: ${table}`);
+  }
+  if(d===POSTGRES_045_DESCRIPTOR){
+    const table="subscriptions.targeted_commercial_offers";
+    for(const role of ["pos_app","pos_worker","pos_reporting","pos_platform_admin"])
+      check(!(await c.query("SELECT has_table_privilege($1,$2,'SELECT,INSERT,UPDATE,DELETE') AS allowed",[role,table])).rows[0].allowed,"Targeted offers exposed outside Central");
+    const shape=(await c.query(`SELECT has_table_privilege('pos_platform_app',$1,'SELECT,INSERT')
+      AND NOT has_table_privilege('pos_platform_app',$1,'DELETE,TRUNCATE')
+      AND has_column_privilege('pos_platform_app',$1,'revoked_at','UPDATE')
+      AND NOT has_column_privilege('pos_platform_app',$1,'terms','UPDATE') AS ok`,[table])).rows[0];
+    check(shape?.ok,"Targeted offer runtime privileges drift");
   }
   if(d===POSTGRES_037_DESCRIPTOR){
     for(const role of ["pos_app","pos_worker","pos_reporting","pos_platform_admin"])
@@ -397,7 +437,7 @@ export async function applyCommercialMigrations(input:{migratorUrl:string;expect
         const bridge=(await c.query("SELECT checksum FROM platform.target_migration_executions WHERE migration_id=$1 AND status='APPLIED' ORDER BY applied_at DESC LIMIT 1",[POSTGRES_038_DESCRIPTOR.migrationId])).rows[0];
         check(bridge&&Buffer.from(bridge.checksum).equals(sha256(await readArtifact(POSTGRES_038_DESCRIPTOR.upArtifact))),"Commercial 038 predecessor mismatch");
       }
-      let predecessor=input.target==="COMMERCIAL_ORDER_ACTIVATION"?POSTGRES_033_DESCRIPTOR:input.target==="MERCHANT_PAYMENT_NOTICES"?POSTGRES_020_DESCRIPTOR:input.target==="FISCAL_DOCUMENT_PACKAGES"?POSTGRES_003_DESCRIPTOR:input.target==="CENTRAL_RATE_LIMIT"?POSTGRES_004_DESCRIPTOR:input.target==="COMMERCIAL_PORTAL_BRIDGE"?POSTGRES_021_DESCRIPTOR:input.target==="LOGIN_ABUSE_BUDGET"?POSTGRES_021_DESCRIPTOR:input.target==="SUBSCRIPTION_FULFILLMENT"?POSTGRES_023_DESCRIPTOR:input.target==="REPORTING_PERMISSIONS"?POSTGRES_033_DESCRIPTOR:input.target==="CASH_REGISTER_BINDINGS"?POSTGRES_032_DESCRIPTOR:input.target==="TENANT_INITIALIZATION"?POSTGRES_031_DESCRIPTOR:input.target==="BUSINESS_OWNER"?POSTGRES_030_DESCRIPTOR:input.target==="COMMERCIAL_AUTHORIZATION"?POSTGRES_029_DESCRIPTOR:input.target==="CASH_REGISTER_MASTER"?POSTGRES_023_DESCRIPTOR:POSTGRES_007_DESCRIPTOR;
+      let predecessor=input.target==="SUBSCRIPTION_RENEWAL_COLLECTION"?POSTGRES_048_DESCRIPTOR:input.target==="SUBSCRIPTION_RENEWAL_RESERVATIONS"?POSTGRES_047_DESCRIPTOR:input.target==="COMMERCIAL_OFFER_ACCEPTANCES"?POSTGRES_046_DESCRIPTOR:input.target==="COMMERCIAL_OFFER_CAMPAIGNS"?POSTGRES_045_DESCRIPTOR:input.target==="TARGETED_COMMERCIAL_OFFERS"?POSTGRES_032_DESCRIPTOR:input.target==="COMMERCIAL_ORDER_ACTIVATION"?POSTGRES_033_DESCRIPTOR:input.target==="MERCHANT_PAYMENT_NOTICES"?POSTGRES_020_DESCRIPTOR:input.target==="FISCAL_DOCUMENT_PACKAGES"?POSTGRES_003_DESCRIPTOR:input.target==="CENTRAL_RATE_LIMIT"?POSTGRES_004_DESCRIPTOR:input.target==="COMMERCIAL_PORTAL_BRIDGE"?POSTGRES_021_DESCRIPTOR:input.target==="LOGIN_ABUSE_BUDGET"?POSTGRES_021_DESCRIPTOR:input.target==="SUBSCRIPTION_FULFILLMENT"?POSTGRES_023_DESCRIPTOR:input.target==="REPORTING_PERMISSIONS"?POSTGRES_033_DESCRIPTOR:input.target==="CASH_REGISTER_BINDINGS"?POSTGRES_032_DESCRIPTOR:input.target==="TENANT_INITIALIZATION"?POSTGRES_031_DESCRIPTOR:input.target==="BUSINESS_OWNER"?POSTGRES_030_DESCRIPTOR:input.target==="COMMERCIAL_AUTHORIZATION"?POSTGRES_029_DESCRIPTOR:input.target==="CASH_REGISTER_MASTER"?POSTGRES_023_DESCRIPTOR:POSTGRES_007_DESCRIPTOR;
       for(const d of selected){
         const checksum=sha256(await readArtifact(d.upArtifact)),prior=sha256(await readArtifact(predecessor.upArtifact));
         const history=(await c.query("SELECT execution_id,checksum,status FROM platform.target_migration_executions WHERE migration_id=$1 ORDER BY started_at",[d.migrationId])).rows;

@@ -1,3 +1,5 @@
+import { BusinessOfferAlerts } from "./BusinessOfferAlerts.js";
+import { BusinessTargetedOffers } from "./BusinessTargetedOffers.js";
 import { useEffect, useRef, useState } from "react";
 import { uuidV7, type CashRegisterMasterRow, type BusinessContextsSchema, type CashRegisterCreateRequest } from "@pos-platform/contracts";
 import type * as z from "zod";
@@ -11,20 +13,22 @@ export function BusinessCashRegisterPanel(): React.JSX.Element {
   const [authenticated, setAuthenticated] = useState(false), [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null), [notice, setNotice] = useState<string | null>(null);
   const [contexts, setContexts] = useState<Context[]>([]), [selected, setSelected] = useState("");
+  const [contextsLoaded, setContextsLoaded] = useState(false);
+  const [contextsTruncated, setContextsTruncated] = useState(false);
   const [registers, setRegisters] = useState<CashRegisterMasterRow[]>([]), [nextCursor, setNextCursor] = useState<string | null>(null);
   const [editing, setEditing] = useState<CashRegisterMasterRow | null>(null);
   const [createId, setCreateId] = useState(() => uuidV7());
   const pendingCreate = useRef<CashRegisterCreateRequest | null>(null);
   const running = useRef(false);
   const controller = useRef<AbortController | null>(null);
-  const current = contexts[Number(selected)];
+  const current = selected === "" ? undefined : contexts[Number(selected)];
   useEffect(() => () => controller.current?.abort(), []);
   async function run(work: () => Promise<void>) {
     if (running.current) return;
     running.current = true;
     setBusy(true); setError(null); setNotice(null);
     try { await work(); } catch (e) { setError(e instanceof Error ? e.message : "Operación no confirmada.");
-      if (!client.hasSession) { setAuthenticated(false); setContexts([]); setRegisters([]); setSelected(""); setEditing(null); }
+      if (!client.hasSession) { setAuthenticated(false); setContexts([]); setContextsLoaded(false); setContextsTruncated(false); setRegisters([]); setSelected(""); setEditing(null); }
     }
     finally { running.current = false; setBusy(false); }
   }
@@ -32,6 +36,21 @@ export function BusinessCashRegisterPanel(): React.JSX.Element {
     const { companyId, branchId, licenseId } = context;
     const result = await client.list({ companyId, branchId, licenseId }, after);
     setRegisters(result.registers); setNextCursor(result.nextCursor); setEditing(null);
+  }
+  async function loadContexts() {
+    const result = await client.contexts();
+    setContexts(result.contexts);
+    setContextsLoaded(true);
+    setContextsTruncated(result.truncated);
+    const pending = pendingCreate.current;
+    if (!pending) return;
+    const index = result.contexts.findIndex(c => c.companyId === pending.companyId && c.branchId === pending.branchId && c.licenseId === pending.licenseId);
+    if (index >= 0) {
+      setSelected(String(index));
+      await load(result.contexts[index]!);
+    } else {
+      setNotice("No se encontró el contexto de la creación pendiente entre los resultados. No se reintentará en otro comercio.");
+    }
   }
   if (!authenticated) return <section className="pos-admin-panel" aria-label="Acceso administrativo">
     <header className="pos-admin-header">
@@ -46,14 +65,8 @@ export function BusinessCashRegisterPanel(): React.JSX.Element {
       void run(async () => { controller.current = new AbortController();
         await client.login(String(data.get("email")), password, String(data.get("tenant")), String(data.get("membership")), controller.current.signal);
         if(nativeRequest){await client.authorizeNative(nativeRequest,controller.current.signal);return;}
-        setAuthenticated(true); const result = await client.contexts(); setContexts(result.contexts);
-        const pending = pendingCreate.current;
-        if (pending) {
-          const index = result.contexts.findIndex(c => c.companyId === pending.companyId && c.branchId === pending.branchId && c.licenseId === pending.licenseId);
-          if (index >= 0) { setSelected(String(index)); await load(result.contexts[index]!); }
-          else setNotice("Hay una creación pendiente en otra empresa o sucursal. Inicia sesión con la cuenta autorizada para continuarla.");
-        }
-        if (result.truncated) setNotice("Se muestran los primeros 100 ámbitos autorizados.");
+        setAuthenticated(true);
+        await loadContexts();
       }); }}>
       <label>Correo<input name="email" type="email" autoComplete="username" required maxLength={320} disabled={busy}/></label>
       <label>Contraseña<input name="password" type="password" autoComplete="current-password" required maxLength={1024} disabled={busy}/></label>
@@ -72,13 +85,20 @@ export function BusinessCashRegisterPanel(): React.JSX.Element {
         <h2>Administración de cajas</h2>
         <p>Al retirar una caja se conserva su historial. Liberar una licencia asignada requiere el procedimiento correspondiente.</p>
       </div>
-      <button disabled={busy} onClick={() => void run(async () => { await client.logout(); setAuthenticated(false); setContexts([]); setRegisters([]); setSelected(""); setNotice("Sesión cerrada correctamente."); })}>Cerrar sesión</button>
+      <button disabled={busy} onClick={() => void run(async () => { await client.logout(); setAuthenticated(false); setContexts([]); setContextsLoaded(false); setContextsTruncated(false); setRegisters([]); setSelected(""); setNotice("Sesión cerrada correctamente."); })}>Cerrar sesión</button>
     </header>
-    <label className="pos-admin-scope-select">Empresa, sucursal y licencia<select value={selected} disabled={busy || pendingCreate.current !== null} onChange={e => {
+    {client.hasOfferCampaigns ? <BusinessOfferAlerts client={client} /> :
+      client.hasTargetedOffers && <BusinessTargetedOffers client={client} />}
+    <label className="pos-admin-scope-select">Empresa, sucursal y licencia<select value={selected} disabled={busy || !contextsLoaded || pendingCreate.current !== null} onChange={e => {
       setSelected(e.target.value); setRegisters([]); setEditing(null); setNextCursor(null);
       const context = contexts[Number(e.target.value)]; if (context && e.target.value !== "") void run(() => load(context));
     }}><option value="">Selecciona un ámbito</option>{contexts.map((c, i) => <option key={`${c.companyId}/${c.branchId}/${c.licenseId}`} value={i}>{c.companyName} · {c.branchName} · {c.licenseName} · Licencia {c.licenseId}</option>)}</select></label>
-    {contexts.length === 0 && <div className="pos-admin-empty" role="status"><span>No hay ámbitos con permiso de administrar cajas y licencia comercial disponible.</span></div>}
+    {!contextsLoaded && !busy && <div className="pos-admin-empty">
+      <p>No se pudo consultar qué empresas y sucursales puedes administrar.</p>
+      <button type="button" onClick={() => void run(loadContexts)}>Reintentar consulta de empresas y sucursales</button>
+    </div>}
+    {contextsTruncated && <p role="status">Se muestran solo los primeros 100 ámbitos autorizados.</p>}
+    {contextsLoaded && contexts.length === 0 && <div className="pos-admin-empty" role="status"><span>No hay ámbitos con permiso de administrar cajas y licencia comercial disponible.</span></div>}
     <div className="pos-admin-audit-actions">
       <button disabled={busy || selected === ""} onClick={() => current && void run(() => load(current))}>Actualizar cajas</button>
     </div>

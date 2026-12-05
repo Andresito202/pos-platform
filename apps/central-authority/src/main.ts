@@ -158,6 +158,70 @@ const subscriptionFulfillmentRuntime = await (async () => {
   }
 })();
 
+const targetedOffersEnabled = deployment?.environment === "PREPRODUCTION" && process.env.CENTRAL_TARGETED_OFFERS_ENABLED === "1";
+if (targetedOffersEnabled) {
+  const checksum = process.env.CENTRAL_TARGETED_OFFERS_MIGRATION_SHA256 ?? "";
+  if (!globalProvision || !businessProvision || !/^[a-f0-9]{64}$/.test(checksum)) {
+    await pool.end();
+    throw Error("TARGETED_OFFERS_PREPRODUCTION_AND_REGISTERED_SCHEMA_REQUIRED");
+  }
+  const migration = await pool.query(`SELECT 1 FROM platform.target_migration_executions
+    WHERE migration_id='045_targeted_commercial_offers' AND status='APPLIED' AND encode(checksum,'hex')=$1`,[checksum]);
+  if (migration.rowCount !== 1) {
+    await pool.end();
+    throw Error("TARGETED_OFFERS_REGISTERED_SCHEMA_REQUIRED");
+  }
+}
+const offerCampaignsEnabled = deployment?.environment === "PREPRODUCTION" && process.env.CENTRAL_OFFER_CAMPAIGNS_ENABLED === "1";
+if (offerCampaignsEnabled) {
+  const checksum = process.env.CENTRAL_OFFER_CAMPAIGNS_MIGRATION_SHA256 ?? "";
+  if (!targetedOffersEnabled || !/^[a-f0-9]{64}$/.test(checksum)) {
+    await pool.end();
+    throw Error("OFFER_CAMPAIGNS_PREPRODUCTION_AND_REGISTERED_SCHEMA_REQUIRED");
+  }
+  const migration = await pool.query(`SELECT 1 FROM platform.target_migration_executions
+    WHERE migration_id='046_commercial_offer_campaigns' AND status='APPLIED' AND encode(checksum,'hex')=$1`,[checksum]);
+  if (migration.rowCount !== 1) {
+    await pool.end();
+    throw Error("OFFER_CAMPAIGNS_REGISTERED_SCHEMA_REQUIRED");
+  }
+}
+const offerAcceptancesEnabled = deployment?.environment === "PREPRODUCTION" && process.env.CENTRAL_OFFER_ACCEPTANCES_ENABLED === "1";
+if (offerAcceptancesEnabled) {
+  const checksum = process.env.CENTRAL_OFFER_ACCEPTANCES_MIGRATION_SHA256 ?? "";
+  if (!offerCampaignsEnabled || !/^[a-f0-9]{64}$/.test(checksum)) {
+    await pool.end();
+    throw Error("OFFER_ACCEPTANCES_PREPRODUCTION_AND_REGISTERED_SCHEMA_REQUIRED");
+  }
+  const migration = await pool.query(`SELECT 1 FROM platform.target_migration_executions
+    WHERE migration_id='047_commercial_offer_acceptances' AND status='APPLIED' AND encode(checksum,'hex')=$1`,[checksum]);
+  if (migration.rowCount !== 1) {
+    await pool.end();
+    throw Error("OFFER_ACCEPTANCES_REGISTERED_SCHEMA_REQUIRED");
+  }
+}
+const renewalReservationsEnabled = deployment?.environment === "PREPRODUCTION" && process.env.CENTRAL_RENEWAL_RESERVATIONS_ENABLED === "1";
+if (renewalReservationsEnabled) {
+  const checksum = process.env.CENTRAL_RENEWAL_RESERVATIONS_MIGRATION_SHA256 ?? "";
+  if (!offerAcceptancesEnabled || !/^[a-f0-9]{64}$/.test(checksum)) {
+    await pool.end();
+    throw Error("RENEWAL_RESERVATIONS_PREPRODUCTION_AND_REGISTERED_SCHEMA_REQUIRED");
+  }
+  const applied = await pool.query(`SELECT 1 FROM platform.target_migration_executions
+    WHERE migration_id='048_subscription_renewal_reservations' AND status='APPLIED' AND encode(checksum,'hex')=$1`,[checksum]);
+  if (applied.rowCount !== 1) {
+    await pool.end();
+    throw Error("RENEWAL_RESERVATIONS_REGISTERED_SCHEMA_REQUIRED");
+  }
+}
+const renewalCollectionEnabled = deployment?.environment === "PREPRODUCTION" && process.env.CENTRAL_RENEWAL_COLLECTION_ENABLED === "1";
+if (renewalCollectionEnabled) {
+  const checksum=process.env.CENTRAL_RENEWAL_COLLECTION_MIGRATION_SHA256??"";
+  if(!renewalReservationsEnabled||!globalProvision||!/^[a-f0-9]{64}$/.test(checksum))throw Error("RENEWAL_COLLECTION_PREPRODUCTION_REQUIRED");
+  const row=await pool.query(`SELECT 1 FROM platform.target_migration_executions
+    WHERE migration_id='049_subscription_renewal_collection' AND status='APPLIED' AND encode(checksum,'hex')=$1`,[checksum]);
+  if(row.rowCount!==1)throw Error("RENEWAL_COLLECTION_REGISTERED_SCHEMA_REQUIRED");
+}
 const globalHandler = await (async () => {
   if (!globalProvision || !deployment) return undefined;
   const environment = deployment.environment;
@@ -167,12 +231,16 @@ const globalHandler = await (async () => {
     await verifyCentralRuntimeDatabase(pool);
     const licenseRuntime = await prepareLicenseCapacityRuntime({
       pool, provisionFile: required("CENTRAL_LICENSE_ACTIVATION_PROVISION_FILE"),
-      origin: deployment.origin, environment,
+      origin: deployment.origin, environment, renewalCollectionEnabled,
     });
     return {
       portal: await prepareGlobalAdministrationRuntime({
         pool, provisionFile: globalProvision, origin: deployment.origin,
         licenseAuthority: licenseRuntime.authority,
+        targetedOffersEnabled,
+        offerCampaignsEnabled,
+        offerAcceptancesEnabled,
+        renewalCollectionEnabled,
         subscriptionFulfillment: subscriptionFulfillmentRuntime?.fulfillment ?? null,
         factusPay: subscriptionFactusPayGateway,
       }),
@@ -266,7 +334,7 @@ const businessHandler = await (async () => {
   if (!deployment || deployment.environment === "LOCAL") throw Error("BUSINESS_REAL_DEPLOYMENT_REQUIRED");
   verifyCentralTlsIdentity(deployment, tlsCert, createPrivateKey(tlsKey));
   try { return await prepareBusinessAdministrationRuntime(pool, businessProvision, deployment.origin,
-    deployment.environment === "PREPRODUCTION" && process.env.CENTRAL_COMMERCIAL_PROVISIONING_RECOVERY_ENABLED === "1"); }
+    deployment.environment === "PREPRODUCTION" && process.env.CENTRAL_COMMERCIAL_PROVISIONING_RECOVERY_ENABLED === "1", targetedOffersEnabled, offerCampaignsEnabled, offerAcceptancesEnabled, renewalReservationsEnabled, renewalCollectionEnabled); }
   catch (error) { await pool.end(); throw error; }
 })();
 

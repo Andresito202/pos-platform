@@ -355,6 +355,13 @@ function managedLicenseAcceptance(
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (result.status === "REVOKED") throw new Error("LICENSE_REVOKED");
+    if (result.status === "STAGED") {
+      // Only the already-installed, locally verified permission can keep the
+      // register online. Never acknowledge the future artifact as accepted.
+      const denied = gate.authorize(scope, activation.register_id);
+      if (denied) throw new Error(denied);
+      return;
+    }
     if (!result.usableNow) throw new Error("LICENSE_NOT_YET_VALID");
     const denied = gate.authorize(scope, activation.register_id);
     if (denied) throw new Error(denied);

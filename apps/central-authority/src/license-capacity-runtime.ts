@@ -31,7 +31,7 @@ export function createLicenseCapacityHandler(authority:LicenseCapacityAuthority,
     }catch{sendCommercialJson(res,403,{code:"LICENSE_ACTIVATION_REJECTED"});}
   };
 }
-export async function prepareLicenseCapacityRuntime(input:{pool:Pool;provisionFile:string;origin:string;environment:"PREPRODUCTION"|"PRODUCTION"}){
+export async function prepareLicenseCapacityRuntime(input:{pool:Pool;provisionFile:string;origin:string;environment:"PREPRODUCTION"|"PRODUCTION";renewalCollectionEnabled?:boolean}){
   validateCommercialHttpsOrigin(input.origin);
   const p=LicenseActivationProvisionSchema.parse(JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(managed(input.provisionFile,32768))));
   if(p.environment!==input.environment)throw Error("LICENSE_DEPLOYMENT_ENVIRONMENT_MISMATCH");
@@ -42,6 +42,6 @@ export async function prepareLicenseCapacityRuntime(input:{pool:Pool;provisionFi
   const bindings=(await input.pool.query("SELECT encode(checksum,'hex') AS checksum FROM platform.target_migration_executions WHERE migration_id='033_cash_register_license_bindings' AND status='APPLIED'")).rows;
   if(bindings.length!==1||bindings[0].checksum!==p.binding_migration_checksum)throw Error("LICENSE_REGISTERED_BINDINGS_REQUIRED");
   const authority=new LicenseCapacityAuthority(input.pool,p.policy,{keyId:p.key_id,privateKey:createPrivateKey(managed(p.private_key_file,8192)),environment:p.environment},
-    {reauthenticationMs:p.reauthentication_ms,lockTimeoutMs:p.sql_lock_ms,statementTimeoutMs:p.sql_statement_ms});
+    {reauthenticationMs:p.reauthentication_ms,lockTimeoutMs:p.sql_lock_ms,statementTimeoutMs:p.sql_statement_ms},input.renewalCollectionEnabled===true);
   return {authority,handler:createLicenseCapacityHandler(authority,input.origin,{requests:p.requests_per_window,buckets:p.maximum_buckets,windowMs:p.request_window_ms})};
 }

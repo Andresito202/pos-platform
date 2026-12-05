@@ -47,3 +47,5 @@ export * from "./authorization-trust.js";
 export * from "./android-commercial-provision.js";
 
 export * from "./merchant-payment-notice.js";
+export * from "./targeted-commercial-offers.js";
+export * from "./commercial-offer-campaigns.js";

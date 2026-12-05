@@ -1,3 +1,7 @@
+import { previewOfferRenewal, reserveOfferRenewal } from "./offer-renewal-preview.js";
+import { businessOfferAlerts } from "./commercial-offer-campaigns.js";
+import { TargetedOfferRejection } from "./targeted-commercial-offers.js";
+import { listTargetedOffersForBusiness } from "./targeted-commercial-offers.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { TLSSocket } from "node:tls";
@@ -28,6 +32,11 @@ export function createBusinessAdministrationHandler(
   turnstileSecret: string | null = null,
   turnstileSiteKey: string | null = null,
   commercialOrdersEnabled = false,
+  targetedOffersEnabled = false,
+  offerCampaignsEnabled = false,
+  offerAcceptancesEnabled = false,
+  renewalReservationsEnabled = false,
+  renewalCollectionEnabled = false,
 ) {
   if ((turnstileSecret === null) !== (turnstileSiteKey === null)) {
     throw Error("BUSINESS_TURNSTILE_PAIR_REQUIRED");
@@ -53,6 +62,9 @@ export function createBusinessAdministrationHandler(
     } catch (e) { await c.query("ROLLBACK").catch(() => undefined); throw e; }
     finally { c.release(); }
   }
+  const isOfferRoute=(path:string|undefined)=>offerCampaignsEnabled && (path==="offer-alerts/list" || path==="offer-alerts/ack" ||
+    (offerAcceptancesEnabled && (path==="offer-alerts/accept" || path==="offer-alerts/renewal-preview" ||
+      (renewalReservationsEnabled && path==="offer-alerts/renewal-reserve"))));
   return async (req: IncomingMessage, res: ServerResponse) => {
     try {
       if (!(req.socket instanceof TLSSocket) || !req.socket.encrypted ||
@@ -72,7 +84,8 @@ export function createBusinessAdministrationHandler(
       }
       inspectCommercialHeaders(req);
       if (!limiter.allow(req.socket.remoteAddress ?? "unknown")) { sendCommercialJson(res, 429, { code: "BUSINESS_RATE_LIMITED" }); return; }
-      if (!["login/begin", "login/complete", "session", "logout", "contexts", "cash-registers/list", "cash-registers/create", "cash-registers/edit", "cash-registers/retire"].includes(path ?? "")) {
+      if (!(targetedOffersEnabled && path === "targeted-offers/list") &&
+          !(isOfferRoute(path)) && !["login/begin", "login/complete", "session", "logout", "contexts", "cash-registers/list", "cash-registers/create", "cash-registers/edit", "cash-registers/retire"].includes(path ?? "")) {
         sendCommercialJson(res, 404, { code: "BUSINESS_NOT_FOUND" }); return;
       }
       const { object: body } = await readCommercialJsonBody(req, l.maximum_body_bytes);
@@ -122,12 +135,34 @@ export function createBusinessAdministrationHandler(
         if (!receipt) { sendCommercialJson(res, 401, { code: "BUSINESS_MFA_REJECTED" }); return; }
         const issued = await issuer.issue(receipt, b2.tenantId, b2.membershipId, cookie);
         res.setHeader("set-cookie", [issued.setCookie, flowCookie("", 0)]);
-        sendCommercialJson(res, 200, { authenticated: true, scope: "BUSINESS", csrfToken: issued.csrfToken }); return;
+        sendCommercialJson(res, 200, { authenticated: true, scope: "BUSINESS", csrfToken: issued.csrfToken, ...(targetedOffersEnabled ? { targetedOffers: true } : {}), ...(offerCampaignsEnabled ? { offerCampaigns: true } : {}), ...(renewalReservationsEnabled ? { renewalReservations: true } : {}) }); return;
       }
       const result = await transaction(async c => {
         const browserRequest = { method: req.method!, origin: policy.origin, fetchSite: "same-origin", cookie, csrfToken: csrf };
         const session = await authority.require(c, browserRequest, path === "logout" ? "LOGOUT" : "OPERATION");
         if (!session) throw new BusinessRejection(401, "BUSINESS_SESSION_REQUIRED");
+        if (isOfferRoute(path)) {
+          try {
+            const value=path==="offer-alerts/renewal-preview"
+              ? await previewOfferRenewal(c,session,body,policy.license_policy.accepted_contract_policy_references)
+              : path==="offer-alerts/renewal-reserve"
+              ? await reserveOfferRenewal(c,session,body,policy.license_policy.accepted_contract_policy_references,renewalCollectionEnabled)
+              : await businessOfferAlerts(c,session,path==="offer-alerts/ack"?"ack":path==="offer-alerts/accept"?"accept":"list",body,offerAcceptancesEnabled,renewalCollectionEnabled);
+            if((await authority.require(c,browserRequest))?.sessionId!==session.sessionId)
+              throw new BusinessRejection(401,"BUSINESS_SESSION_REQUIRED");
+            return value;
+          } catch(error){
+            if(error instanceof TargetedOfferRejection)throw new BusinessRejection(error.status,error.code);
+            throw error;
+          }
+        }
+        if (path === "targeted-offers/list" && targetedOffersEnabled) {
+          if (Object.keys(body).length) throw new BusinessRejection(400,"BUSINESS_REQUEST_INVALID");
+          const value = await listTargetedOffersForBusiness(c,session);
+          if ((await authority.require(c,browserRequest))?.sessionId !== session.sessionId)
+            throw new BusinessRejection(401,"BUSINESS_SESSION_REQUIRED");
+          return value;
+        }
         if (path === "contexts") {
           if (Object.keys(body).length) throw new BusinessRejection(400, "BUSINESS_REQUEST_INVALID");
           const rows = (await c.query(`SELECT DISTINCT co.id AS "companyId",b.id AS "branchId",l.id AS "licenseId",

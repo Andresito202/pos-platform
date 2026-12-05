@@ -1,13 +1,13 @@
-import { createHash, createPublicKey, randomUUID } from "node:crypto";
+import { createHash, createPublicKey, randomUUID, verify } from "node:crypto";
 import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import * as z from "zod";
-import { SignedLicenseCapacitySchema } from "@pos-platform/contracts";
+import { SignedLicenseCapacitySchema, type LicenseCapacityClaims, type SignedLicenseCapacity } from "@pos-platform/contracts";
 import type { LocalDatabase } from "@pos-platform/database-sqlite";
 import type { SyncScope } from "../sync/durable-sync-store.js";
 import { canonicalJson } from "../channel/canonical-json.js";
-import { LicenseVerifier, type TrustedSigningKey } from "./license-verifier.js";
+import { LicenseVerifier, unsignedLicenseCapacityBytes, type TrustedSigningKey } from "./license-verifier.js";
 import { LocalSecurityLifecycle } from "./security-lifecycle.js";
 import { TrustedClockGuard } from "./trusted-clock.js";
 
@@ -137,11 +137,44 @@ export const LicenseCapacityProvisionSchema=Provision;
 
 /** Installer-owned public trust and signed artifact only. No IPC can set this
  * file or supply keys. License trust is independent of SSA/SAS/DeviceTrust. */
-export function readLicenseCapacityProvision(path: string) {
+export function isContinuousLicenseSuccessor(current:LicenseCapacityClaims,next:LicenseCapacityClaims):boolean {
+  return current.mode==="HYBRID" && next.mode===current.mode &&
+    next.license_version>current.license_version &&
+    next.license_id===current.license_id && next.tenant_id===current.tenant_id && next.company_id===current.company_id &&
+    next.device_id===current.device_id && next.installation_id===current.installation_id &&
+    next.plan_id===current.plan_id && next.plan_version===current.plan_version &&
+    canonicalJson(next.cash_register_capacity)===canonicalJson(current.cash_register_capacity) &&
+    canonicalJson([...next.entitlements].sort())===canonicalJson([...current.entitlements].sort()) &&
+    current.expires_at!==null && next.expires_at!==null &&
+    Date.parse(next.not_before)<=Date.parse(current.expires_at) &&
+    Date.parse(next.expires_at)>Date.parse(current.expires_at);
+}
+
+export function licenseCapacitySuccessorPath(path:string):string {return path+".renewal";}
+
+/** Never take trust keys from a successor; only the current managed provision
+ * establishes trust. Timing and signature are checked again by the caller's gate. */
+export function readLicenseCapacitySuccessor(path:string, keys:ReadonlyMap<string,TrustedSigningKey>,asOf?:number):SignedLicenseCapacity|null {
+  try{
+    const target=licenseCapacitySuccessorPath(path),stat=lstatSync(target);
+    if(!stat.isFile()||stat.isSymbolicLink()||stat.size>262144)return null;
+    const saved=SignedLicenseCapacitySchema.parse(JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(readFileSync(target))));
+    if(asOf!==undefined&&asOf<Date.parse(saved.claims.not_before))return null;
+    const key=keys.get(saved.claims.key_id);
+    if(!key||key.status==="REVOKED"||!verify(null,unsignedLicenseCapacityBytes(saved.claims),key.key,Buffer.from(saved.signature,"base64url")))return null;
+    return saved;
+  }catch{return null;}
+}
+
+export function readLicenseCapacityProvision(path: string, asOf = Date.now()) {
   if (!isAbsolute(path)) throw Error("LICENSE_MANAGED_ABSOLUTE_FILE_REQUIRED");
   const stat = lstatSync(path);
   if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 262144) throw Error("LICENSE_MANAGED_FILE_REJECTED");
-  return parseLicenseCapacityProvision(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(path))));
+  const current=parseLicenseCapacityProvision(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(path))));
+  const staged=readLicenseCapacitySuccessor(path,current.keys,asOf);
+  if(staged&&isContinuousLicenseSuccessor(current.artifact.claims,staged.claims))
+    return {...current,artifact:staged};
+  return current;
 }
 export function parseLicenseCapacityProvision(input:unknown){
   const p = Provision.parse(input);

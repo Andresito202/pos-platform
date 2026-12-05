@@ -1,3 +1,6 @@
+import { OfferCampaignResponsesSchema, OfferCampaignDirectorySchema, OfferCampaignPreviewSchema, OfferCampaignReceiptSchema, OfferCampaignHistorySchema,
+  type OfferCampaignDraft, type OfferCampaignPublish } from "@pos-platform/contracts";
+import { TargetedOfferGlobalListSchema, type TargetedOfferScope, type TargetedOfferPublish } from "@pos-platform/contracts";
 import {LicenseAssignmentContextSchema,LicenseAssignmentContextRequestSchema,LicenseAllocationRequestSchema,LicenseActivationPageSchema,LicenseActivationPageRequestSchema,UuidSchema,LicenseOfferDraftSchema,SubscriptionQuoteRequestSchema,SubscriptionPaymentVerifyRequestSchema,SubscriptionBankManualConfirmRequestSchema,type LicenseOfferDraft} from "@pos-platform/contracts";
 import {acquireTurnstileToken} from "./turnstile-token.js";
 export class PlatformRequestError extends Error { constructor(message:string,readonly status:number){super(message);this.name="PlatformRequestError";} }
@@ -12,6 +15,14 @@ const encode=(value:ArrayBuffer)=>btoa(String.fromCharCode(...new Uint8Array(val
  * identifier, password, key or CSRF token is persisted in browser storage. */
 export class PlatformClient{
   private csrf:string|null=null;
+  private targetedOffersAllowed = false;
+  private offerCampaignsAllowed = false;
+  private offerAcceptancesAllowed = false;
+  private renewalCollectionAllowed=false;
+  get hasRenewalCollection(){return this.renewalCollectionAllowed;}
+  get hasOfferAcceptances(){return this.offerAcceptancesAllowed;}
+  get hasOfferCampaigns(){return this.offerCampaignsAllowed;}
+  get hasTargetedOffers(){return this.targetedOffersAllowed;}
   constructor(private readonly location:Pick<Location,"protocol"|"origin">=window.location,private readonly transport:typeof fetch=(input,init)=>fetch(input,init)){
     if(location.protocol!=="https:")throw Error("La administración requiere el origen HTTPS de Central.");
   }
@@ -49,6 +60,10 @@ export class PlatformClient{
   }
   async login(email:string,password:string,signal:AbortSignal){
     this.csrf=null;
+    this.targetedOffersAllowed=false;
+    this.offerCampaignsAllowed=false;
+    this.offerAcceptancesAllowed=false;
+    this.renewalCollectionAllowed=false;
     const {turnstileSiteKey}=await this.loginPublicConfig(signal);
     const turnstileToken=turnstileSiteKey===null?undefined:await acquireTurnstileToken(turnstileSiteKey,signal);
     const start=await this.post("login/begin",{email,password,...(turnstileToken?{turnstileToken}:{})},signal);
@@ -62,7 +77,22 @@ export class PlatformClient{
         authenticatorData:encode(assertion.authenticatorData),signature:encode(assertion.signature),userHandle:assertion.userHandle?encode(assertion.userHandle):null}}},signal,start.csrfToken);
     if(result.authenticated!==true||result.scope!=="GLOBAL"||typeof result.csrfToken!=="string")throw Error("Central no confirmó la sesión GLOBAL.");
     this.csrf=result.csrfToken;
-    try{await this.post("session",{},signal);}catch(error){await this.logout().catch(()=>undefined);throw error;}
+    try{const session=await this.post("session",{},signal);this.targetedOffersAllowed=session.targetedOffers===true;this.offerCampaignsAllowed=session.offerCampaigns===true;this.offerAcceptancesAllowed=session.offerAcceptances===true;this.renewalCollectionAllowed=session.renewalCollection===true;}catch(error){await this.logout().catch(()=>undefined);throw error;}
+  }
+  async campaignDirectory(){return OfferCampaignDirectorySchema.parse(await this.post("offer-campaigns/directory",{}));}
+  async previewCampaign(draft:OfferCampaignDraft){return OfferCampaignPreviewSchema.parse(await this.post("offer-campaigns/preview",draft));}
+  async publishCampaign(input:OfferCampaignPublish){return OfferCampaignReceiptSchema.parse(await this.post("offer-campaigns/publish",input));}
+  async campaignResponses(id:string){return OfferCampaignResponsesSchema.parse(await this.post("offer-campaigns/responses",{id}));}
+  async campaignHistory(){return OfferCampaignHistorySchema.parse(await this.post("offer-campaigns/history",{}));}
+  async revokeCampaign(id:string){return OfferCampaignReceiptSchema.parse(await this.post("offer-campaigns/revoke",{id}));}
+  async targetedOffers(scope: TargetedOfferScope) {
+    return TargetedOfferGlobalListSchema.parse(await this.post("targeted-offers/list",scope));
+  }
+  async publishTargetedOffer(offer: TargetedOfferPublish) {
+    return TargetedOfferGlobalListSchema.parse(await this.post("targeted-offers/publish",offer));
+  }
+  async revokeTargetedOffer(scope: TargetedOfferScope,id: string) {
+    return TargetedOfferGlobalListSchema.parse(await this.post("targeted-offers/revoke",{...scope,id}));
   }
   async initializeTenant(request:{
     tenantName:string;
@@ -205,7 +235,7 @@ export class PlatformClient{
         tenantId:String(row.tenantId),companyId:String(row.companyId),
         totalMinor:Number(row.totalMinor),currencyCode:"COP" as const,
         expiresAt:String(row.expiresAt),planId:String(row.planId),planVersion:Number(row.planVersion),
-        providerReference:String(row.providerReference),paymentStatus:"PENDING" as const,
+        providerReference:String(row.providerReference),paymentStatus:"PENDING" as const,manualRenewal:row.manualRenewal===true,
       };
     });
   }
@@ -215,7 +245,7 @@ export class PlatformClient{
     if(!UuidSchema.safeParse(result.paymentId).success||!UuidSchema.safeParse(result.quoteId).success
       ||result.status!=="CONFIRMED"||result.source!=="BANK_MANUAL_VERIFIED"
       ||typeof result.idempotent!=="boolean"||!UuidSchema.safeParse(result.licenseId).success
-      ||result.activationStatus!=="NOT_ACTIVATED"||typeof result.licenseIdempotent!=="boolean"
+      ||!(result.activationStatus==="NOT_ACTIVATED"||result.activationStatus==="RENEWAL_READY_TO_DOWNLOAD")||typeof result.licenseIdempotent!=="boolean"
       ||typeof result.contractStatus!=="string"||!result.contractStatus){
       throw Error("Central no confirmó la consignación bancaria. El pago permanece pendiente.");
     }
@@ -223,7 +253,7 @@ export class PlatformClient{
       paymentId:String(result.paymentId),quoteId:String(result.quoteId),status:"CONFIRMED" as const,
       source:"BANK_MANUAL_VERIFIED" as const,idempotent:result.idempotent,
       licenseId:String(result.licenseId),contractStatus:String(result.contractStatus),
-      activationStatus:"NOT_ACTIVATED" as const,licenseIdempotent:result.licenseIdempotent===true,
+      activationStatus:result.activationStatus,licenseIdempotent:result.licenseIdempotent===true,
     };
   }
   async assignmentContext(licenseId:string){

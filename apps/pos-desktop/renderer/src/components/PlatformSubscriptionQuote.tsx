@@ -12,6 +12,8 @@ export function PlatformSubscriptionQuote({
   const [planId,setPlanId]=useState(published[0]?.id??"");
   const [registers,setRegisters]=useState("0");
   const [support,setSupport]=useState(false);
+  const [renewal,setRenewal]=useState(false),[offerId,setOfferId]=useState(""),[licenseId,setLicenseId]=useState("");
+  const [manualQuote,setManualQuote]=useState(false);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState<string|null>(null);
   const [quote,setQuote]=useState<Awaited<ReturnType<PlatformClient["createSubscriptionQuote"]>>|null>(null);
@@ -33,8 +35,13 @@ export function PlatformSubscriptionQuote({
     const extra=Number.parseInt(registers,10);
     if(!tenant.success||!company.success){setError("Indica tenant y empresa válidos del cliente registrado.");return;}
     if(!Number.isSafeInteger(extra)||extra<0||extra>10000){setError("Las cajas adicionales deben ser un entero entre 0 y 10000.");return;}
+    const isRenewal=client.hasRenewalCollection&&renewal;
+    if(isRenewal&&![offerId,licenseId].every(id=>UuidSchema.safeParse(id.trim()).success)){
+      setError("Indica la referencia de la oferta reservada y la licencia vigente.");return;
+    }
     setBusy(true);setError(null);setVerified(null);
     try{
+      setManualQuote(isRenewal);
       setQuote(await client.createSubscriptionQuote({
         id:uuidV7(),
         tenant_id:tenant.data,
@@ -42,6 +49,7 @@ export function PlatformSubscriptionQuote({
         plan_id:selected.id,
         plan_version:selected.version,
         selection:{additional_registers:extra,support},
+        ...(isRenewal?{renewal:{offer_id:offerId.trim(),license_id:licenseId.trim()}}:{}),
         idempotency_key:uuidV7(),
         correlation_id:uuidV7(),
       }));
@@ -59,6 +67,7 @@ export function PlatformSubscriptionQuote({
         payment_id:paymentId,
         correlation_id:uuidV7(),
       });
+      setManualQuote(false);
       setQuote({
         quoteId:recovered.quoteId,
         paymentId:recovered.paymentId,
@@ -114,20 +123,28 @@ export function PlatformSubscriptionQuote({
       </select></label>
       <label className="pos-field">Cajas adicionales<input aria-label="Cajas adicionales" inputMode="numeric" value={registers} onChange={e=>setRegisters(e.target.value)}/></label>
       <label><input type="checkbox" checked={support} onChange={e=>setSupport(e.target.checked)}/>Incluir soporte opcional del catálogo</label>
-      <button type="button" disabled={busy||!selected} onClick={()=>void createQuote()}>Abrir cotización</button>
+      {client.hasRenewalCollection&&<>
+        <label><input type="checkbox" checked={renewal} onChange={e=>setRenewal(e.target.checked)}/>Renovar una licencia con descuento reservado</label>
+        {renewal&&<>
+          <label>Referencia de la oferta<input value={offerId} maxLength={36} onChange={e=>setOfferId(e.target.value)}/></label>
+          <label>Referencia de la licencia vigente<input value={licenseId} maxLength={36} onChange={e=>setLicenseId(e.target.value)}/></label>
+          <p>La renovación conserva las cajas y el plan. El abono se confirma desde Verificación bancaria, no con un QR de FACTUS.</p>
+        </>}
+      </>}
+      <button type="button" disabled={busy||!selected} onClick={()=>void createQuote()}>{renewal?"Preparar cotización de renovación":"Abrir cotización"}</button>
     </fieldset>
     {pending.length>0&&<section aria-label="Cotizaciones pendientes">
       <h4>Pendientes recuperables</h4>
       <ul>
         {pending.map(row=><li key={row.paymentId}>
           Empresa {row.companyId.slice(0,8)}… · $ {formatCopPesos(row.totalMinor)} · vence {new Date(row.expiresAt).toLocaleString("es-CO")}
-          <button type="button" disabled={busy} onClick={()=>void recoverCollection(row.paymentId)}>Recuperar QR</button>
+          {row.manualRenewal?<span> · Renovación por transferencia</span>:<button type="button" disabled={busy} onClick={()=>void recoverCollection(row.paymentId)}>Recuperar QR</button>}
         </li>)}
       </ul>
     </section>}
     {quote&&<section aria-label="Cotización abierta">
       <p role="status">Cotización {quote.quoteId}. Pago pendiente {quote.paymentId}. Total $ {formatCopPesos(quote.totalMinor)} {quote.currencyCode}. Vence {new Date(quote.expiresAt).toLocaleString("es-CO")}.{quote.idempotent?" Recuperada por idempotencia.":""}</p>
-      {quote.providerOpenStatus==="OPENED"&&quote.qr
+      {manualQuote?<p role="status">Renovación pendiente de verificar en la cuenta bancaria. No se requiere QR.</p>:quote.providerOpenStatus==="OPENED"&&quote.qr
         ?<p role="status">Cobro FACTUS abierto. Guarda o muestra el QR en otra superficie; escanea con el simulador oficial desde Android.</p>
         :quote.providerOpenStatus==="OPENED"
           ?<p role="status">Cobro FACTUS abierto (referencia {quote.providerReference}). Verifica cuando el proveedor reporte paid.</p>
@@ -136,7 +153,7 @@ export function PlatformSubscriptionQuote({
         <img alt="QR de cobro FACTUS Pay" src={quote.qr} width={220} height={220}/>
         <button type="button" disabled={busy} onClick={downloadQr}>Descargar QR PNG</button>
       </>}
-      <button type="button" disabled={busy||verified!==null} onClick={()=>void verifyPayment()}>Verificar cobro y emitir licencia</button>
+      {!manualQuote&&<button type="button" disabled={busy||verified!==null} onClick={()=>void verifyPayment()}>Verificar cobro y emitir licencia</button>}
     </section>}
     {verified&&<p role="status">Pago {verified.paymentId} verificado ({verified.source??"autoritativo"}) para la cotización {verified.quoteId}. Licencia {verified.licenseId} · contrato {verified.contractStatus}. Activación del dispositivo: {verified.activationStatus}.{verified.idempotent?" Verificación idempotente.":""}{verified.licenseIdempotent?" Licencia recuperada.":""}{verified.reconciliation?` Conciliación: ${verified.reconciliation}.`:""}</p>}
     {busy&&<p role="status">Procesando en Central…</p>}

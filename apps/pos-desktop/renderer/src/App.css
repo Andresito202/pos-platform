@@ -776,3 +776,32 @@ button {
 .pos-local-session-control span{font-size:13px;color:var(--camacho-ink);font-weight:700}
 .pos-local-session-control button{background:var(--camacho-navy);color:white;border:0;padding:10px 14px;border-radius:8px;min-height:44px}
 .pos-local-session-control button:disabled{opacity:.55;cursor:not-allowed}
+
+.pos-campaign-preview {
+  display: grid;
+  gap: .7rem;
+  align-items: start;
+  justify-items: start;
+}
+.pos-campaign-preview ul {
+  margin: 0;
+  padding-inline-start: 1.35rem;
+}
+.pos-campaign-preview label {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+.pos-offer-alerts > [role="status"]:not(:empty) {
+  margin-bottom: .65rem;
+  font-weight: 700;
+}
+.pos-offer-alerts details {
+  margin-top: .65rem;
+}
+.pos-offer-alerts ul {
+  display: grid;
+  gap: .75rem;
+  padding: 0;
+  list-style: none;
+}

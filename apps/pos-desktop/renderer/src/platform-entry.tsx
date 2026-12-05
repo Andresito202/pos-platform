@@ -1,3 +1,5 @@
+import { PlatformOfferCampaigns } from "./components/PlatformOfferCampaigns.js";
+import { PlatformTargetedOffers } from "./components/PlatformTargetedOffers.js";
 import { PlatformTenantRegistration } from "./components/PlatformTenantRegistration.js";
 import { BrandMark } from "./components/BrandMark.js";
 import {useCallback,useEffect,useRef,useState} from "react";
@@ -45,6 +47,8 @@ export function PlatformAdministrationPortal(){
   return <main className="pos-main"><BrandMark variant="header" /><section className="pos-admin-panel" aria-label="Administración GLOBAL">
     <h1>Superadministración</h1>
     <PlatformTenantRegistration client={client} />
+    {client.hasOfferCampaigns && <PlatformOfferCampaigns client={client} />}
+    {client.hasTargetedOffers && <PlatformTargetedOffers client={client} />}
     <PlatformOfferEditor client={client} offers={offers} onChanged={refresh} />
     <PlatformSubscriptionQuote client={client} offers={offers} />
     <PlatformBankManualConfirm client={client} />
