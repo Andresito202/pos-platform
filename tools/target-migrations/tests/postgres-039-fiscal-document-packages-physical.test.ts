@@ -122,4 +122,44 @@ describe.skipIf(!url)("PostgreSQL 039 document package ledger", () => {
         .toEqual({ movements: 152 });
     });
   }, 30_000);
+
+  it("blocks new reservations on a suspended pilot package without blocking reconciliation", async () => {
+    const pilotOrder = uuidV7();
+    const paymentRef = "TEST-PILOT-PAYMENT";
+    const expiring = new Date(Date.now() - 60_000).toISOString();
+    const validUntil = new Date(Date.parse(expiring)+30*86_400_000).toISOString();
+    const scope = [tenant,company,pilotOrder];
+    await inCompany(company,async client=>{
+      await client.query(`INSERT INTO fiscal.package_pilot_orders
+        (tenant_id,company_id,id,tax_id,order_id,payment_reference,sku,paid_at,paid_cop,document_count)
+        VALUES($1,$2,$3,'90001','TEST-PILOT-ORDER',$4,'TEST-SKU',now(),169000,150)`,[...scope,paymentRef]);
+      await client.query(`INSERT INTO fiscal.document_package_purchases
+        (tenant_id,company_id,id,tax_id,payment_reference,acquired,provider_cost_cop,sale_price_cop,starts_at,expires_at)
+        VALUES($1,$2,$3,'90001',$3,150,140000,169000,$4,$5)`,[...scope,expiring,validUntil]);
+      await client.query(`UPDATE fiscal.package_pilot_orders SET state='ENABLED',version=2,purchase_id=id,
+        provider_reference='TEST-FACTUS-REF',expires_at=$2,certificate_expires_at=$2 WHERE id=$1`,[pilotOrder,validUntil]);
+    });
+    const first = uuidV7(), second=uuidV7();
+    await inRole("pos_app",company,async client=>{
+      await insertFiscalDraft(client,{...fixture,n:9440,document:first,source:uuidV7(),preparation1:uuidV7()});
+      await insertFiscalDraft(client,{...fixture,n:9441,document:second,source:uuidV7(),preparation1:uuidV7()});
+    });
+    const reserve = (c:PoolClient,id:string,action:string) => c.query<{state:string}>(
+      "SELECT fiscal.apply_document_package_movement($1,$2,$3,$4) AS state",[pilotOrder,id,uuidV7(),action],
+    ).then(r=>r.rows[0]?.state);
+    await expect(inCompany(company,c=>reserve(c,first,"RESERVE"))).resolves.toBe("RESERVED");
+    await inCompany(company,async c=>{
+      await c.query("UPDATE fiscal.package_pilot_orders SET state='SUSPENDED',version=3 WHERE id=$1",[pilotOrder]);
+      await c.query(`INSERT INTO fiscal.package_pilot_events(id,tenant_id,company_id,order_id,actor_id,version,previous_state,next_state,reason)
+        VALUES($1,$2,$3,$4,$5,3,'ENABLED','SUSPENDED','CUSTOMER_REQUEST')`,[uuidV7(),...scope,fixture.user]);
+    });
+    await expect(inCompany(company,c=>reserve(c,second,"RESERVE"))).rejects.toThrow("FISCAL_PILOT_RESERVATION_DISABLED");
+    await expect(inCompany(company,c=>reserve(c,first,"RELEASE"))).resolves.toBe("RELEASED");
+    await inCompany(otherCompany,async c=>{
+      const result=await c.query("SELECT id FROM fiscal.package_pilot_orders WHERE id=$1",[pilotOrder]);
+      expect(result.rowCount).toBe(0);
+    });
+    await expect(inRole("pos_app",company,c=>c.query("SELECT id FROM fiscal.package_pilot_orders"))).rejects.toThrow(/permission denied/);
+  });
+
 });

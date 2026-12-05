@@ -1,3 +1,4 @@
+import { FiscalPackagePilot } from "./fiscal-package-pilot.js";
 import { LICENSE_LOCAL_ACCEPTANCE_PATH } from "@pos-platform/contracts";
 import { readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
@@ -158,6 +159,13 @@ const subscriptionFulfillmentRuntime = await (async () => {
   }
 })();
 
+const fiscalPackagePilot = deployment?.environment === "PREPRODUCTION" &&
+  process.env.CENTRAL_FISCAL_PACKAGE_PILOT_ENABLED === "1"
+  ? new FiscalPackagePilot(pool, {
+    sku: process.env.CENTRAL_FISCAL_PACKAGE_PILOT_SKU ?? "",
+    documentCount: Number(process.env.CENTRAL_FISCAL_PACKAGE_PILOT_DOCUMENTS),
+  }) : undefined;
+
 const globalHandler = await (async () => {
   if (!globalProvision || !deployment) return undefined;
   const environment = deployment.environment;
@@ -175,6 +183,7 @@ const globalHandler = await (async () => {
         licenseAuthority: licenseRuntime.authority,
         subscriptionFulfillment: subscriptionFulfillmentRuntime?.fulfillment ?? null,
         factusPay: subscriptionFactusPayGateway,
+        ...(fiscalPackagePilot?{fiscalPilot:fiscalPackagePilot}:{}),
       }),
       activation: licenseRuntime.handler,
       licenseAuthority: licenseRuntime.authority,
@@ -309,7 +318,8 @@ const commercialBridgeHandler = (() => {
     provisionFile: globalProvision ?? null,
   });
   return createCommercialPortalBridgeHandler(bridge, gate,
-    recoverPaidOrders ? globalHandler?.licenseAuthority : undefined);
+    recoverPaidOrders ? globalHandler?.licenseAuthority : undefined,
+    globalHandler ? fiscalPackagePilot : undefined);
 })();
 
 const androidAssociationPublication = (() => {

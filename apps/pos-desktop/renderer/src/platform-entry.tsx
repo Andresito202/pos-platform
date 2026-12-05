@@ -1,3 +1,4 @@
+import { PlatformFiscalPackagePilot } from "./components/PlatformFiscalPackagePilot.js";
 import { PlatformTenantRegistration } from "./components/PlatformTenantRegistration.js";
 import { BrandMark } from "./components/BrandMark.js";
 import {useCallback,useEffect,useRef,useState} from "react";
@@ -50,6 +51,7 @@ export function PlatformAdministrationPortal(){
     <PlatformBankManualConfirm client={client} />
     <PlatformLicenseFulfillment client={client} />
     <PlatformActivations client={client} />
+    {client.fiscalPackagePilotAvailable && <PlatformFiscalPackagePilot client={client} />}
   </section>
     <button type="button" disabled={busy} onClick={()=>void logout()}>Cerrar sesión GLOBAL</button>{error&&<p role="alert">{error}</p>}</main>;
 }
