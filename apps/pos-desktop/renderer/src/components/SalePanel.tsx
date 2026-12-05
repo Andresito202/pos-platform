@@ -2,7 +2,7 @@ import { CanonicalPermission } from "@pos-platform/contracts";
 import { ProductAvatar } from "./ProductAvatar.js";
 import { CashPaymentDialog } from "./CashPaymentDialog.js";
 import { useCustomerDirectory } from "../hooks/useCustomerDirectory.js";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { presentCatalogAvailability } from "../catalog-availability-display.js";
 import { formatCopMicros, formatScale6Display, parseCopMicros, remainingPayableScale6 } from "../money-display.js";
 import { toScale6 } from "../scale6.js";
@@ -32,6 +32,9 @@ export function SalePanel({ permissions }: { permissions?: ReadonlySet<string> }
   const canConfirmTransfer = permissions === undefined || permissions.has(CanonicalPermission.PAYMENTS_TRANSFER_CONFIRM);
   const canCreateSale = permissions === undefined || permissions.has(CanonicalPermission.SALES_SALE_CREATE);
   const sale = useCommercialSale({ canReadCatalog });
+  const currentCatalogMedia = useMemo(() => new Map(
+    sale.catalogItems.map(item => [item.presentation_id, item.media_id ?? null] as const),
+  ), [sale.catalogItems]);
   const customers = useCustomerDirectory();
   const [catalogQuery, setCatalogQuery] = useState("");
   const [tileQuantity, setTileQuantity] = useState("1");
@@ -413,7 +416,14 @@ export function SalePanel({ permissions }: { permissions?: ReadonlySet<string> }
             {sale.lines.map((line, index) => (
               <tr key={`${line.presentationId}-${index}`} data-testid="cart-line">
                 <td>
-                  <strong className="pos-cart-line-name">{line.name}</strong>
+                  <span className="pos-cart-product">
+                    {canReadCatalog && <ProductAvatar item={{
+                      media_id: currentCatalogMedia.has(line.presentationId)
+                        ? currentCatalogMedia.get(line.presentationId) ?? null
+                        : line.mediaId ?? null,
+                    }} />}
+                    <strong className="pos-cart-line-name">{line.name}</strong>
+                  </span>
                 </td>
                 <td className="pos-cart-line-unit">{line.presentationName}</td>
                 <td className="pos-cart-quantity">

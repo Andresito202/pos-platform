@@ -33,6 +33,8 @@ export interface CartLine {
   readonly currencyCode: string;
   readonly quantity: string;
   readonly identifier: string;
+  /** Presentation only. Never persisted or sent as part of a sale. */
+  readonly mediaId?: string | null;
 }
 
 function mergeCartLine(
@@ -60,7 +62,7 @@ function mergeCartLine(
   const quantity = `${sum / 1000000n}.${(sum % 1000000n).toString().padStart(6, "0")}`;
 
   return current.map((line, position) =>
-    position === index ? { ...line, quantity } : line
+    position === index ? { ...line, quantity, mediaId: incoming.mediaId ?? line.mediaId ?? null } : line
   );
 }
 
@@ -367,7 +369,7 @@ export function useCommercialSale({ canReadCatalog = false }: { canReadCatalog?:
       productId: item.product_id, presentationId: item.presentation_id,
       name: item.name, presentationName: item.presentation_name,
       priceAmount: item.price_amount, currencyCode: item.currency_code,
-      quantity: canonical, identifier: item.code,
+      quantity: canonical, identifier: item.code, mediaId: item.media_id ?? null,
     }));
   }, [sale]);
 
@@ -433,6 +435,7 @@ export function useCommercialSale({ canReadCatalog = false }: { canReadCatalog?:
         currencyCode: item.currency_code as string,
         quantity: canonical,
         identifier: item.barcode ?? "",
+        mediaId: item.media_id ?? null,
       }));
     setFoundItem(null);
   }, [foundItem, sale]);
@@ -841,7 +844,8 @@ export function useCommercialSale({ canReadCatalog = false }: { canReadCatalog?:
     const id=activeWaiting?.id ?? globalThis.crypto.randomUUID();
     await runChange("cart.waiting.save",{
       cart_id:id,expected_version:activeWaiting?.version ?? 0,
-      cart:{label:waitingLabel,cash_register_id:shift.cashRegisterId,lines,...(customerId ? {customer_id:customerId}:{})},
+      cart:{label:waitingLabel,cash_register_id:shift.cashRegisterId,
+        lines:lines.map(({mediaId: _mediaId,...line})=>line),...(customerId ? {customer_id:customerId}:{})},
     },result=>{
       const parsed=WaitingCartResultSchema.safeParse(result);
       if(!parsed.success || parsed.data.outcome!=="SAVED" || parsed.data.carts[0]?.id!==id) {setError("WAITING_CART_RESPONSE_INVALID");return false;}
