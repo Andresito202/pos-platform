@@ -85,7 +85,7 @@ describe.skipIf(!adminUrl || !runtimeUrl)("targeted offers with real HTTPS and W
       const rejection=await createPlatformPasswordVerifier(randomBytes(24).toString("hex"),"owasp-19m-t2-p1");
       const limits={maximumBodyBytes:16384,maximumPendingFlows:10,requestsPerWindow:100,maximumBuckets:10,requestWindowMs:60000,
         loginWindowMs:60000,maximumLoginPerAddress:50,maximumLoginPerAccount:10};
-      const platformHttp=createGlobalAdministrationHandler({pool:runtime,targetedOffersEnabled:true,offerCampaignsEnabled:true,limits,policy:{
+      const platformHttp=createGlobalAdministrationHandler({pool:runtime,targetedOffersEnabled:true,offerCampaignsEnabled:true,offerAcceptancesEnabled:true,limits,policy:{
         mode:"ISOLATED_VALIDATION",origin,rpId,policyReference:"TEST_ONLY",rejectionVerifier:rejection,challengeLifetimeMs:60000,
         sessionLifetimeMs:300000,maximumMfaAgeMs:60000,maximumReauthenticationAgeMs:300000,browserLifetimeMs:300000,
         idleTimeoutMs:300000,lockTimeoutMs:2000,statementTimeoutMs:10000,
@@ -105,7 +105,7 @@ describe.skipIf(!adminUrl || !runtimeUrl)("targeted offers with real HTTPS and W
           sql_lock_ms:2000,sql_statement_ms:10000,maximum_body_bytes:16384,maximum_pending_flows:10,
           requests_per_window:100,maximum_buckets:100,request_window_ms:60000,maximum_login_per_account:10,login_window_ms:60000,maximum_login_per_address:50},
       });
-      const businessHttp=createBusinessAdministrationHandler(runtime,businessPolicy,rejection,null,null,false,true,true);
+      const businessHttp=createBusinessAdministrationHandler(runtime,businessPolicy,rejection,null,null,false,true,true,true);
       server.on("request",(req,res)=>{void (req.url?.startsWith(globals)?platformHttp:businessHttp)(req,res);});
 
       function post(route:string,body:unknown={},auth:Record<string,string>={}){
@@ -164,7 +164,7 @@ describe.skipIf(!adminUrl || !runtimeUrl)("targeted offers with real HTTPS and W
       expect(directory.body).toMatchObject({hasMore:false,recipients:[{companyId:company},{companyId:otherCompany},{companyId:acrossCompany}]});
       const draftOffer={kind:"EARLY_PAYMENT",title:"Aviso privado",terms:"Renovación anual de prueba, no genera cobros.",discountPercent:15,
         expiresAt:new Date(Date.now()+86400000).toISOString()};
-      const alertList=businesses+"offer-alerts/list", alertAck=businesses+"offer-alerts/ack";
+      const alertList=businesses+"offer-alerts/list", alertAck=businesses+"offer-alerts/ack", accept=businesses+"offer-alerts/accept";
       async function campaign(audience:unknown, expectedCount:number) {
         const draft={audience,offer:draftOffer};
         const p=await post(globals+"offer-campaigns/preview",draft,global);
@@ -186,13 +186,26 @@ describe.skipIf(!adminUrl || !runtimeUrl)("targeted offers with real HTTPS and W
       expect((await post(alertList,{},business)).body.unreadCount).toBe(1);
       for(let i=0;i<2;i++)expect((await post(alertAck,{id:unreadId},business)).body).toMatchObject({unreadCount:0,offers:[{id:unreadId,unread:false}]});
       expect((await post(alertList,{},across)).body).toEqual({offers:[],unreadCount:0});
+      expect((await post(accept,{id:unreadId},other)).status).toBe(404);
+      const accepted=await post(accept,{id:unreadId},business);
+      expect(accepted.status).toBe(200);
+      expect(accepted.body).toMatchObject({unreadCount:0,offers:[{id:unreadId,canAccept:false,acceptedAt:expect.any(String)}]});
+      expect((await post(accept,{id:unreadId},business)).body).toEqual(accepted.body);
+      const responses=await post(globals+"offer-campaigns/responses",{id:one},global);
+      expect(responses.status).toBe(200);
+      expect(responses.body).toMatchObject({acceptedCount:1,recipients:[{companyName:"Comercio de prueba A",acceptedAt:expect.any(String)}]});
+      expect((await post(globals+"offer-campaigns/responses",{id:one},business)).status).toBe(403);
       expect((await post(globals+"offer-campaigns/revoke",{id:one},global)).body).toMatchObject({status:"REVOKED"});
-      expect((await post(alertList,{},business)).body).toEqual({offers:[],unreadCount:0});
+      expect((await post(alertList,{},business)).body).toMatchObject({unreadCount:0,offers:[{id:unreadId,status:"REVOKED",canAccept:false,acceptedAt:expect.any(String)}]});
+      expect((await post(accept,{id:unreadId},business)).status).toBe(200); // existing receipt, not a second claim
+      expect((await admin.query("SELECT count(*)::int AS n FROM subscriptions.commercial_offer_acceptances")).rows[0].n).toBe(1);
       const multi=await campaign({mode:"SELECTED",recipients:[scope,{tenantId:secondTenant,companyId:acrossCompany}]},2);
       expect((await post(alertList,{},business)).body.unreadCount).toBe(1);
       expect((await post(alertList,{},across)).body.unreadCount).toBe(1);
       expect((await post(alertList,{},other)).body.unreadCount).toBe(0);
+      const neverAccepted=(await post(alertList,{},across)).body.offers as Array<{id:string}>;
       expect((await post(globals+"offer-campaigns/revoke",{id:multi},global)).status).toBe(200);
+      expect((await post(accept,{id:neverAccepted[0]!.id},across)).status).toBe(409);
       const draft={audience:{mode:"ALL"},offer:draftOffer};
       const beforeNew=await post(globals+"offer-campaigns/preview",draft,global);
       const newCompany=uuidV7();

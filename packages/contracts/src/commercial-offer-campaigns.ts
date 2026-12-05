@@ -31,8 +31,12 @@ export const OfferCampaignReceiptSchema = z.object({
 export const OfferCampaignHistorySchema = z.object({ campaigns:z.array(OfferCampaignReceiptSchema).max(30) }).strict();
 export const OfferAlertAcknowledgeSchema = z.object({ id:campaignId }).strict();
 export const OfferAlertsSchema = z.object({
-  offers:z.array(TargetedOfferRowSchema.extend({ unread:z.boolean() })).max(50),
+  offers:z.array(TargetedOfferRowSchema.extend({ unread:z.boolean(), canAccept:z.boolean().optional(), acceptedAt:z.string().datetime().nullable().optional() })).max(50),
   unreadCount:z.number().int().nonnegative(),
 }).strict();
 export type OfferCampaignDraft = z.infer<typeof OfferCampaignDraftSchema>;
 export type OfferCampaignPublish = z.infer<typeof OfferCampaignPublishSchema>;
+export const OfferCampaignResponsesSchema = z.object({
+  campaignId, acceptedCount:z.number().int().nonnegative(),
+  recipients:z.array(z.object({ companyName:z.string(), organizationName:z.string(), acceptedAt:z.string().datetime().nullable() }).strict()).max(OFFER_CAMPAIGN_LIMIT),
+}).strict();

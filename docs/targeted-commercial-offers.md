@@ -94,3 +94,32 @@ organizaciones, cambios de audiencia rechazados, lecturas individuales y
 retiro. Chromium comprobó la vista previa del superadministrador y la alerta
 automática del administrador a 390 px sin actualizar manualmente, junto con
 marcar como leída y retirar. No hubo cobros ni envíos externos.
+
+## Aceptación y límite del cobro
+
+Con 047 aplicada, `CENTRAL_OFFER_ACCEPTANCES_ENABLED=1` y su checksum en
+`CENTRAL_OFFER_ACCEPTANCES_MIGRATION_SHA256` (solo PREPRODUCTION, requiere 046),
+el administrador puede pulsar «Obtener oferta» y confirmar sin pagar.
+El registro guarda la membresía, el actor y la hora; es único por oferta y
+comercio. El historial GLOBAL permite ver qué comercios aceptaron. La
+confirmación no crea cotización ni recaudo. Si la oferta aceptada se vence
+o se retira, queda visible como historial, no como oferta cobrable.
+Las filas anteriores al soporte de campañas no se convierten en descuentos.
+
+**No conectar la aceptación a la cotización de alta existente.** En
+`SubscriptionQuoteContracts` la cotización actual arranca `service_from` en la
+creación y la emisión crea otra licencia desde el pago. No representa un
+periodo de renovación vinculado a una licencia vigente. Usarla como renovación
+podría superponer periodos, alterar activaciones o descontar una compra
+distinta. Las condiciones de la campaña aún son texto y no constituyen reglas
+de elegibilidad de cobro.
+
+Para cerrar la renovación: vincular licencia, comercio, plan, nuevo periodo y
+fecha límite a una regla estructurada (base del descuento, exclusiones y manejo
+de varias ofertas). Validar aceptación y fecha antes de abrir el recaudo.
+Reservar el beneficio por periodo y reconciliar el monto real con el precio
+final congelado. Mostrar precio normal, descuento y total antes de pagar;
+mostrar «Aplicado» solo tras confirmar el recaudo por un canal autorizado.
+Certificar también vencimiento, reintentos, liberación de una reserva impaga,
+activaciones y que el periodo nuevo avance desde el vencimiento, no se solape
+con el anterior.

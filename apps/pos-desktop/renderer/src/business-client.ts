@@ -78,6 +78,7 @@ export class BusinessClient {
     window.location.replace(url.toString());
   }
   async offerAlerts(signal?:AbortSignal){return OfferAlertsSchema.parse(await this.post("offer-alerts/list",{},signal));}
+  async acceptOffer(id:string,signal?:AbortSignal){return OfferAlertsSchema.parse(await this.post("offer-alerts/accept",{id},signal));}
   async acknowledgeOffer(id:string,signal?:AbortSignal){return OfferAlertsSchema.parse(await this.post("offer-alerts/ack",{id},signal));}
   async targetedOffers(){return TargetedOffersListSchema.parse(await this.post("targeted-offers/list",{}));}
   async contexts() { return BusinessContextsSchema.parse(await this.post("contexts", {})); }

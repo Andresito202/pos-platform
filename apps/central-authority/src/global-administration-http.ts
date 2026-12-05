@@ -36,7 +36,7 @@ export interface GlobalAdministrationHttpLimits{
  * GLOBAL cookies cannot authorize BUSINESS, and request IDs never authenticate. */
 export function createGlobalAdministrationHandler(input:{pool:Pool;policy:GlobalAdministrationPolicy;limits:GlobalAdministrationHttpLimits;
   fulfillmentPolicies?:readonly FulfillmentPolicyReferences[];subscriptionCollection?:SubscriptionCollectionBinding;
-  factusPay?:SubscriptionFactusPayGateway|null;licenseAuthority?:LicenseCapacityAuthority;targetedOffersEnabled?:boolean;offerCampaignsEnabled?:boolean;
+  factusPay?:SubscriptionFactusPayGateway|null;licenseAuthority?:LicenseCapacityAuthority;targetedOffersEnabled?:boolean;offerCampaignsEnabled?:boolean;offerAcceptancesEnabled?:boolean;
   subscriptionFulfillment?:SubscriptionLicenseFulfillment|null;turnstileSecret?:string|null;turnstileSiteKey?:string|null}){
   const {policy,limits}=input;
   if(!Object.values(limits).every(n=>Number.isSafeInteger(n)&&n>0))throw Error("GLOBAL_HTTP_EXPLICIT_LIMITS_REQUIRED");
@@ -53,7 +53,7 @@ export function createGlobalAdministrationHandler(input:{pool:Pool;policy:Global
   const quotes=new SubscriptionQuoteContracts(input.pool,input.fulfillmentPolicies??null,input.subscriptionCollection??null,licenseLimits,input.factusPay??null);
   const fulfillment=input.subscriptionFulfillment??null;
   const targetedOffers=input.targetedOffersEnabled?new GlobalTargetedOffers(input.pool,policy):null;
-  const campaigns=input.offerCampaignsEnabled?new GlobalOfferCampaigns(input.pool,policy):null;
+  const campaigns=input.offerCampaignsEnabled?new GlobalOfferCampaigns(input.pool,policy,input.offerAcceptancesEnabled===true):null;
   const pending=new Map<string,{email:string;challenge:string;csrf:string;expiresAt:number}>();
   let starting=0;
   const flowCookie=(value:string,age:number)=>`${FLOW}=${value}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${age}`;
@@ -227,7 +227,8 @@ export function createGlobalAdministrationHandler(input:{pool:Pool;policy:Global
       if(path==="/v1/platform/session"&&exact(b,[])){const publishTargetedOffers = (targetedOffers || campaigns) && await sessions.authorize(request, CentralAdministrationOperation.TENANT_INITIALIZE);
         sendCommercialJson(res,200,{authenticated:true,scope:"GLOBAL",permissions:[CanonicalPermission.LICENSE_PLAN_MANAGE],
           ...(publishTargetedOffers && targetedOffers ? {targetedOffers:true} : {}),
-          ...(publishTargetedOffers && campaigns ? {offerCampaigns:true} : {})});return;}
+          ...(publishTargetedOffers && campaigns ? {offerCampaigns:true} : {}),
+          ...(publishTargetedOffers && campaigns && input.offerAcceptancesEnabled ? {offerAcceptances:true} : {})});return;}
       if(path==="/v1/platform/license-offers/list"&&exact(b,[])){sendCommercialJson(res,200,{offers:await offers.published()});return;}
       if(path==="/v1/platform/license-offers/catalog"&&exact(b,[])){sendCommercialJson(res,200,{offers:await offers.administrativeCatalog(session)});return;}
       if(path==="/v1/platform/license-offers/save"&&exact(b,["offer","expectedVersion","correlationId"])){

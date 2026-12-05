@@ -33,6 +33,7 @@ export function createBusinessAdministrationHandler(
   commercialOrdersEnabled = false,
   targetedOffersEnabled = false,
   offerCampaignsEnabled = false,
+  offerAcceptancesEnabled = false,
 ) {
   if ((turnstileSecret === null) !== (turnstileSiteKey === null)) {
     throw Error("BUSINESS_TURNSTILE_PAIR_REQUIRED");
@@ -78,7 +79,7 @@ export function createBusinessAdministrationHandler(
       inspectCommercialHeaders(req);
       if (!limiter.allow(req.socket.remoteAddress ?? "unknown")) { sendCommercialJson(res, 429, { code: "BUSINESS_RATE_LIMITED" }); return; }
       if (!(targetedOffersEnabled && path === "targeted-offers/list") &&
-          !(offerCampaignsEnabled && (path==="offer-alerts/list" || path==="offer-alerts/ack")) && !["login/begin", "login/complete", "session", "logout", "contexts", "cash-registers/list", "cash-registers/create", "cash-registers/edit", "cash-registers/retire"].includes(path ?? "")) {
+          !(offerCampaignsEnabled && (path==="offer-alerts/list" || path==="offer-alerts/ack" || (offerAcceptancesEnabled && path==="offer-alerts/accept"))) && !["login/begin", "login/complete", "session", "logout", "contexts", "cash-registers/list", "cash-registers/create", "cash-registers/edit", "cash-registers/retire"].includes(path ?? "")) {
         sendCommercialJson(res, 404, { code: "BUSINESS_NOT_FOUND" }); return;
       }
       const { object: body } = await readCommercialJsonBody(req, l.maximum_body_bytes);
@@ -134,9 +135,9 @@ export function createBusinessAdministrationHandler(
         const browserRequest = { method: req.method!, origin: policy.origin, fetchSite: "same-origin", cookie, csrfToken: csrf };
         const session = await authority.require(c, browserRequest, path === "logout" ? "LOGOUT" : "OPERATION");
         if (!session) throw new BusinessRejection(401, "BUSINESS_SESSION_REQUIRED");
-        if (offerCampaignsEnabled && (path==="offer-alerts/list" || path==="offer-alerts/ack")) {
+        if (offerCampaignsEnabled && (path==="offer-alerts/list" || path==="offer-alerts/ack" || (offerAcceptancesEnabled && path==="offer-alerts/accept"))) {
           try {
-            const value=await businessOfferAlerts(c,session,path==="offer-alerts/ack"?"ack":"list",body);
+            const value=await businessOfferAlerts(c,session,path==="offer-alerts/ack"?"ack":path==="offer-alerts/accept"?"accept":"list",body,offerAcceptancesEnabled);
             if((await authority.require(c,browserRequest))?.sessionId!==session.sessionId)
               throw new BusinessRejection(401,"BUSINESS_SESSION_REQUIRED");
             return value;

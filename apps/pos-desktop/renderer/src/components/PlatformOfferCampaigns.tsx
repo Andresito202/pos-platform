@@ -2,7 +2,7 @@ import { useRef,useState } from "react";
 import { OfferCampaignDraftSchema,uuidV7,type OfferCampaignDraft,type OfferCampaignPublish } from "@pos-platform/contracts";
 import { PlatformRequestError,type PlatformClient } from "../platform-client.js";
 
-type Props={client:Pick<PlatformClient,"campaignDirectory"|"previewCampaign"|"publishCampaign"|"campaignHistory"|"revokeCampaign">};
+type Props={client:Pick<PlatformClient,"campaignDirectory"|"previewCampaign"|"publishCampaign"|"campaignHistory"|"revokeCampaign"|"campaignResponses"|"hasOfferAcceptances">};
 type Directory=Awaited<ReturnType<Props["client"]["campaignDirectory"]>>;
 type Preview=Awaited<ReturnType<Props["client"]["previewCampaign"]>>;
 type History=Awaited<ReturnType<Props["client"]["campaignHistory"]>>["campaigns"];
@@ -20,6 +20,7 @@ export function PlatformOfferCampaigns({client}:Props):React.JSX.Element{
   const [history,setHistory]=useState<History>([]),[revoke,setRevoke]=useState<string|null>(null);
   const [confirmed,setConfirmed]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false);
   const running=useRef(false);
+  const [responses,setResponses]=useState<Awaited<ReturnType<Props["client"]["campaignResponses"]>>|null>(null);
   function invalidate(){setPreview(null);setConfirmed(false);}
   async function run(action:()=>Promise<void>){
     if(running.current)return;
@@ -111,6 +112,13 @@ export function PlatformOfferCampaigns({client}:Props):React.JSX.Element{
     {!!history.length&&<section aria-label="Historial de campañas"><h3>Publicaciones recientes</h3>
       <ul>{history.map(row=><li key={row.id}>
         <strong>{row.title}</strong> · {commerceCount(row.recipientCount)} · {stateLabel[row.status]}
+        {client.hasOfferAcceptances&&<button type="button" disabled={busy} onClick={()=>void run(async()=>setResponses(await client.campaignResponses(row.id)))}>Ver aceptaciones de {row.title}</button>}
+        {responses?.campaignId===row.id&&<div aria-label="Aceptaciones de esta campaña">
+          <p>{responses.acceptedCount} de {responses.recipients.length} comercios aceptaron.</p>
+          <ul>{responses.recipients.map((r,i)=><li key={`${r.companyName}/${i}`}>
+            {r.companyName} · {r.organizationName} · {r.acceptedAt?`Aceptada el ${dates.format(new Date(r.acceptedAt))} (Colombia)`:"Sin aceptar"}
+          </li>)}</ul>
+        </div>}
         {row.status==="ACTIVE"&&(revoke===row.id?<button type="button" disabled={busy||pending!==null} onClick={()=>void run(async()=>{
           const value=await client.revokeCampaign(row.id);setHistory(items=>items.map(x=>x.id===value.id?value:x));setRevoke(null);setNotice("Campaña retirada para todos sus destinatarios.");
         })}>Confirmar retiro de la campaña</button>:<button type="button" disabled={busy||pending!==null} onClick={()=>setRevoke(row.id)}>Retirar campaña</button>)}

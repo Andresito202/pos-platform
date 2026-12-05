@@ -3,7 +3,7 @@ import {
   CentralAdministrationOperation, OFFER_CAMPAIGN_LIMIT, uuidV7,
   OfferCampaignDraftSchema, OfferCampaignPublishSchema, OfferCampaignRevokeSchema,
   OfferCampaignDirectorySchema, OfferCampaignPreviewSchema, OfferCampaignReceiptSchema,
-  OfferCampaignHistorySchema, OfferAlertAcknowledgeSchema, OfferAlertsSchema,
+  OfferCampaignHistorySchema, OfferAlertAcknowledgeSchema, OfferAlertsSchema, OfferCampaignResponsesSchema,
   type OfferCampaignDraft, type OfferCampaignPublish,
 } from "@pos-platform/contracts";
 import type { Pool, PoolClient } from "@pos-platform/database-postgres";
@@ -48,10 +48,10 @@ async function buildPreview(c:PoolClient,draft:OfferCampaignDraft){
 }
 
 export const CAMPAIGN_ROOT="/v1/platform/offer-campaigns/";
-export const CAMPAIGN_ACTIONS=["directory","preview","publish","history","revoke"] as const;
+export const CAMPAIGN_ACTIONS=["directory","preview","publish","history","revoke","responses"] as const;
 export type CampaignAction = (typeof CAMPAIGN_ACTIONS)[number];
 export class GlobalOfferCampaigns {
-  constructor(private readonly pool:Pool,private readonly policy:{lockTimeoutMs:number;statementTimeoutMs:number;maximumReauthenticationAgeMs:number}) {}
+  constructor(private readonly pool:Pool,private readonly policy:{lockTimeoutMs:number;statementTimeoutMs:number;maximumReauthenticationAgeMs:number},private readonly acceptancesEnabled=false) {}
   async execute(sessionId:string,action:CampaignAction,body:Record<string,unknown>){
     const c=await this.pool.connect();
     try{
@@ -82,6 +82,21 @@ export class GlobalOfferCampaigns {
     if(action==="preview"){
       const p=OfferCampaignDraftSchema.safeParse(body);if(!p.success)bad();
       return buildPreview(c,p.data);
+    }
+    if(action==="responses"){
+      if(!this.acceptancesEnabled)throw new TargetedOfferRejection(404,"CAMPAIGN_RESPONSES_NOT_FOUND");
+      const p=OfferCampaignRevokeSchema.safeParse(body);if(!p.success)bad();
+      const rows=(await c.query<{name:string;organization:string;accepted_at:Date|null}>(`
+        SELECT coalesce(co.trade_name,'Comercio inactivo · '||right(o.company_id::text,8)) AS name,
+          coalesce(t.name,'Organización no disponible') AS organization,a.accepted_at
+        FROM subscriptions.targeted_commercial_offers o
+        LEFT JOIN organization.companies co ON co.id=o.company_id AND co.tenant_id=o.tenant_id
+        LEFT JOIN tenancy.tenants t ON t.id=o.tenant_id
+        LEFT JOIN subscriptions.commercial_offer_acceptances a ON a.tenant_id=o.tenant_id AND a.company_id=o.company_id AND a.offer_id=o.id
+        WHERE o.campaign_id=$1 ORDER BY a.accepted_at NULLS LAST,name,o.id LIMIT $2`,[p.data.id,OFFER_CAMPAIGN_LIMIT])).rows;
+      if(!rows.length)throw new TargetedOfferRejection(404,"CAMPAIGN_RESPONSES_NOT_FOUND");
+      return OfferCampaignResponsesSchema.parse({campaignId:p.data.id,acceptedCount:rows.filter(r=>r.accepted_at!==null).length,
+        recipients:rows.map(r=>({companyName:r.name,organizationName:r.organization,acceptedAt:r.accepted_at?.toISOString()??null}))});
     }
     if(action==="revoke"){
       const p=OfferCampaignRevokeSchema.safeParse(body);if(!p.success)bad();
@@ -127,27 +142,52 @@ export class GlobalOfferCampaigns {
   }
 }
 
-export async function businessOfferAlerts(c:PoolClient,session:AuthenticatedBusinessSession,action:"list"|"ack",body:Record<string,unknown>){
+export async function businessOfferAlerts(c:PoolClient,session:AuthenticatedBusinessSession,action:"list"|"ack"|"accept",body:Record<string,unknown>,acceptancesEnabled=false){
   if(action==="list" && Object.keys(body).length)bad();
+  if(action==="accept"&&!acceptancesEnabled)throw new TargetedOfferRejection(404,"OFFER_ACCEPTANCE_NOT_FOUND");
   await c.query("SELECT set_config('app.targeted_offer_reader',$1,true),set_config('app.targeted_offer_writer','',true),set_config('app.targeted_offer_campaign','',true)",[session.membershipId]);
-  if(action==="ack"){
+  if(action!=="list"){
     const input=OfferAlertAcknowledgeSchema.safeParse(body);if(!input.success)bad();
+    const id=input.data.id;
+    if(action==="accept"){
+      const candidate=(await c.query<{campaign_id:string}>(`SELECT o.campaign_id FROM subscriptions.targeted_commercial_offers o
+        WHERE o.id=$1 AND o.tenant_id=$2 AND o.campaign_id IS NOT NULL`,[id,session.tenantId])).rows[0];
+      if(!candidate)throw new TargetedOfferRejection(404,"OFFER_ACCEPTANCE_NOT_FOUND");
+      await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",["offer-acceptance:"+candidate.campaign_id]);
+      const inserted=await c.query(`INSERT INTO subscriptions.commercial_offer_acceptances(tenant_id,company_id,offer_id,membership_id,accepted_by)
+        SELECT o.tenant_id,o.company_id,o.id,$3,$4 FROM subscriptions.targeted_commercial_offers o
+        JOIN organization.companies co ON co.id=o.company_id AND co.tenant_id=o.tenant_id AND co.status='ACTIVE'
+        WHERE o.id=$1 AND o.tenant_id=$2 AND o.campaign_id=$5 AND o.revoked_at IS NULL AND o.expires_at>statement_timestamp()
+        ON CONFLICT DO NOTHING`,[id,session.tenantId,session.membershipId,session.userId,candidate.campaign_id]);
+      if(inserted.rowCount!==1&&(await c.query(
+        "SELECT 1 FROM subscriptions.commercial_offer_acceptances WHERE offer_id=$1 AND tenant_id=$2",[id,session.tenantId])).rowCount!==1){
+        throw new TargetedOfferRejection(409,"OFFER_ACCEPTANCE_NOT_ACTIVE");
+      }
+    }
     await c.query(`INSERT INTO subscriptions.commercial_offer_alert_reads(tenant_id,membership_id,offer_id)
       SELECT o.tenant_id,$2,o.id FROM subscriptions.targeted_commercial_offers o
       JOIN organization.companies co ON co.id=o.company_id AND co.tenant_id=o.tenant_id AND co.status='ACTIVE'
       WHERE o.tenant_id=$1 AND o.id=$3 AND o.revoked_at IS NULL AND o.expires_at>statement_timestamp()
-      ON CONFLICT DO NOTHING`,[session.tenantId,session.membershipId,input.data.id]);
+      ON CONFLICT DO NOTHING`,[session.tenantId,session.membershipId,id]);
   }
+  const active="(o.revoked_at IS NULL AND o.expires_at>statement_timestamp())";
+  const acceptanceFields=acceptancesEnabled?",o.campaign_id,r.accepted_at":"";
+  const acceptanceJoin=acceptancesEnabled?`LEFT JOIN subscriptions.commercial_offer_acceptances r ON
+      r.offer_id=o.id AND r.tenant_id=o.tenant_id AND r.company_id=o.company_id`:"";
   const rows=(await c.query(`
     SELECT o.id,co.trade_name AS name,o.kind,o.title,o.terms,o.discount_percent,o.published_at,o.expires_at,
-      (a.offer_id IS NULL) AS unread,(count(*) FILTER (WHERE a.offer_id IS NULL) OVER())::int AS unread_count
+      CASE WHEN o.revoked_at IS NOT NULL THEN 'REVOKED' WHEN o.expires_at<=statement_timestamp() THEN 'EXPIRED' ELSE 'ACTIVE' END AS status,
+      (a.offer_id IS NULL AND ${active}) AS unread,
+      (count(*) FILTER (WHERE a.offer_id IS NULL AND ${active}) OVER())::int AS unread_count${acceptanceFields}
     FROM subscriptions.targeted_commercial_offers o
     JOIN organization.companies co ON co.id=o.company_id AND co.tenant_id=o.tenant_id AND co.status='ACTIVE'
     LEFT JOIN subscriptions.commercial_offer_alert_reads a ON a.offer_id=o.id AND a.tenant_id=o.tenant_id AND a.membership_id=$2
-    WHERE o.tenant_id=$1 AND o.revoked_at IS NULL AND o.expires_at>statement_timestamp()
-    ORDER BY (a.offer_id IS NULL) DESC,o.published_at DESC,o.id DESC LIMIT 50`,[session.tenantId,session.membershipId])).rows;
+    ${acceptanceJoin}
+    WHERE o.tenant_id=$1 AND (${active}${acceptancesEnabled?" OR r.accepted_at IS NOT NULL":""})
+    ORDER BY unread DESC,${active} DESC,o.published_at DESC,o.id DESC LIMIT 50`,[session.tenantId,session.membershipId])).rows;
   return OfferAlertsSchema.parse({unreadCount:rows[0]?.unread_count??0,offers:rows.map(r=>({
-    id:r.id,companyName:r.name,kind:r.kind,title:r.title,terms:r.terms,discountPercent:r.discount_percent,status:"ACTIVE",
+    id:r.id,companyName:r.name,kind:r.kind,title:r.title,terms:r.terms,discountPercent:r.discount_percent,status:r.status,
     publishedAt:r.published_at.toISOString(),expiresAt:r.expires_at.toISOString(),unread:r.unread,
+    ...(acceptancesEnabled?{canAccept:r.campaign_id!==null&&r.status==="ACTIVE"&&r.accepted_at===null,acceptedAt:r.accepted_at?.toISOString()??null}:{}),
   }))});
 }

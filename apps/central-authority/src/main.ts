@@ -186,6 +186,20 @@ if (offerCampaignsEnabled) {
     throw Error("OFFER_CAMPAIGNS_REGISTERED_SCHEMA_REQUIRED");
   }
 }
+const offerAcceptancesEnabled = deployment?.environment === "PREPRODUCTION" && process.env.CENTRAL_OFFER_ACCEPTANCES_ENABLED === "1";
+if (offerAcceptancesEnabled) {
+  const checksum = process.env.CENTRAL_OFFER_ACCEPTANCES_MIGRATION_SHA256 ?? "";
+  if (!offerCampaignsEnabled || !/^[a-f0-9]{64}$/.test(checksum)) {
+    await pool.end();
+    throw Error("OFFER_ACCEPTANCES_PREPRODUCTION_AND_REGISTERED_SCHEMA_REQUIRED");
+  }
+  const migration = await pool.query(`SELECT 1 FROM platform.target_migration_executions
+    WHERE migration_id='047_commercial_offer_acceptances' AND status='APPLIED' AND encode(checksum,'hex')=$1`,[checksum]);
+  if (migration.rowCount !== 1) {
+    await pool.end();
+    throw Error("OFFER_ACCEPTANCES_REGISTERED_SCHEMA_REQUIRED");
+  }
+}
 const globalHandler = await (async () => {
   if (!globalProvision || !deployment) return undefined;
   const environment = deployment.environment;
@@ -203,6 +217,7 @@ const globalHandler = await (async () => {
         licenseAuthority: licenseRuntime.authority,
         targetedOffersEnabled,
         offerCampaignsEnabled,
+        offerAcceptancesEnabled,
         subscriptionFulfillment: subscriptionFulfillmentRuntime?.fulfillment ?? null,
         factusPay: subscriptionFactusPayGateway,
       }),
@@ -296,7 +311,7 @@ const businessHandler = await (async () => {
   if (!deployment || deployment.environment === "LOCAL") throw Error("BUSINESS_REAL_DEPLOYMENT_REQUIRED");
   verifyCentralTlsIdentity(deployment, tlsCert, createPrivateKey(tlsKey));
   try { return await prepareBusinessAdministrationRuntime(pool, businessProvision, deployment.origin,
-    deployment.environment === "PREPRODUCTION" && process.env.CENTRAL_COMMERCIAL_PROVISIONING_RECOVERY_ENABLED === "1", targetedOffersEnabled, offerCampaignsEnabled); }
+    deployment.environment === "PREPRODUCTION" && process.env.CENTRAL_COMMERCIAL_PROVISIONING_RECOVERY_ENABLED === "1", targetedOffersEnabled, offerCampaignsEnabled, offerAcceptancesEnabled); }
   catch (error) { await pool.end(); throw error; }
 })();
 
