@@ -7,3 +7,20 @@ El total, el abonado confirmado y el saldo pendiente se presentan en COP. Los va
 La operación `audit.event.list` lee exclusivamente fecha, secuencia, códigos y clase de actor en `local_operation_audit`; el servicio fija empresa, sucursal y dispositivo y evalúa `AUDIT_EVENT_READ` para cada página. Los reportes identifican la empresa y la sucursal que fija ese mismo servicio, mantienen el alcance de instalación y conservan los grants de Reporting de Central. La exportación vuelve a comprobar los permisos en el servidor. Esta evidencia cubre los grants de prueba y sus límites en el servicio local; no acredita asignaciones comerciales activas de una empresa real.
 
 El build Android reutiliza exclusivamente la [entrada ARM64 de Node.js ya revisada contra el índice firmado](https://github.com/Andresito202/pos-platform/actions/runs/47335305876/job/145049031082). El resto del lock, el keyring, el origen y los controles de firma permanecen iguales. No se incorpora funcionalidad QR.
+
+## Cobro desde el carrito
+
+**Cobrar** conserva `sale.create` como primer paso. El total del modal viene de la venta
+confirmada por el servicio, no del subtotal visible en el carrito. La venta queda abierta
+hasta registrar un pago definitivo. Cerrar el modal vuelve al carrito sin cobrar; **Retomar
+cobro** conserva el mismo ID. No se libera una reserva al cerrar la interfaz.
+
+- **Efectivo:** aparece primero para perfiles autorizados. Puede ingresarse el valor recibido;
+  el contador y el pago parcial quedan en opciones desplegables. Confirmar registra el pago.
+- **Transferencia:** el reporte queda pendiente. Caja consulta la aprobación de Supervisión y
+  conserva el saldo cuando la cobertura es parcial; el reporte no equivale a un abono.
+- **FACTUS Pay:** generar el QR no liquida. El establecimiento necesita el proveedor configurado;
+  verificar es una acción aparte y el resultado del servicio decide si se cerró la venta.
+
+Si se perdió una respuesta, se bloquea una nueva operación mientras se reintenta con la misma
+clave de idempotencia. El modal no cambia permisos, contratos fiscales ni liquidación.

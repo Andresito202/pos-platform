@@ -526,19 +526,19 @@ export function useCommercialSale({ canReadCatalog = false }: { canReadCatalog?:
     if (amount === null || amount === "0.000000") { setError("INVALID_PAYMENT_AMOUNT"); return; }
     const tendered = toScale6(tenderedAmount ?? amount);
     if (tendered === null) { setError("INVALID_TENDERED_AMOUNT"); return; }
-    await run<PaymentRegisterCashResult>(
-      () => callCommercial("payment.register.cash", {
+    await runChange<PaymentRegisterCashResult>(
+      "payment.register.cash", {
         sale_id: current.saleId,
         amount,
         tendered_amount: tendered,
-      }, newIdempotencyKey()),
+      },
       (result) => {
         setPayment(result);
         if (shouldPlayChime(result)) playConfirmationChime();
         if (result.sale_completed === true) void listCatalogItems(catalogQuery.current);
       },
     );
-  }, [sale, busy, payment, transferConfirmation, transferReceiptAmount, factusPayConfirmation, run, listCatalogItems]);
+  }, [sale, busy, payment, transferConfirmation, transferReceiptAmount, factusPayConfirmation, runChange, listCatalogItems]);
 
   /**
    * Cerrar el turno con el efectivo contado.
@@ -744,53 +744,42 @@ export function useCommercialSale({ canReadCatalog = false }: { canReadCatalog?:
     const current = sale;
     if (current === null) return;
     setFactusPayConfirmation(null);
-    let registeredId: string | null = null;
-    let collectQr: string | null = null;
-    let collectReference: string | null = null;
-    let collectStatus: string | null = null;
-    await run<PaymentFactusPayCollectResult>(
-      () => callCommercial("payment.factus_pay.collect", {
+    await runChange<PaymentFactusPayCollectResult>(
+      "payment.factus_pay.collect", {
         sale_id: current.saleId,
         amount: current.payableAmount,
         expiration_seconds: 900,
-      }, newIdempotencyKey()),
-      (result) => {
-        if (result.payment_id === null) {
-          setError(result.outcome);
-          return;
-        }
-        registeredId = result.payment_id;
-        collectQr = result.qr;
-        collectReference = result.reference_code;
-        collectStatus = result.provider_status;
       },
-    );
-    if (registeredId === null) return;
-
-    await run<PaymentGetResult>(
-      () => callCommercial("payment.get", { payment_id: registeredId }),
-      (result) => {
-        if (
-          result.payment_id === null
-          || result.version === null
-          || result.status === null
-          || result.expected_amount === null
-        ) {
-          setError(result.outcome);
-          return;
+      async (collection) => {
+        if (collection.payment_id === null) {
+          setError(collection.outcome);
+          return false;
+        }
+        // If the follow-up read fails, retry the original collection with the
+        // same key before reading it again; never start a second collection.
+        const response = await callCommercial<PaymentGetResult>(
+          "payment.get", { payment_id: collection.payment_id },
+        );
+        const result = response.result;
+        if (response.status !== "SUCCEEDED" || result === null ||
+            result.outcome !== "FOUND" || result.sale_id !== current.saleId || result.method !== "QR" ||
+            result.payment_id !== collection.payment_id || result.version === null ||
+            result.status === null || result.expected_amount === null) {
+          setError(response.status === "SUCCEEDED" ? "FACTUS_PAYMENT_MISMATCH" : response.result_code);
+          return false;
         }
         setFactusPay({
           paymentId: result.payment_id,
           version: result.version,
           status: result.status,
           expectedAmount: result.expected_amount,
-          referenceCode: collectReference ?? "",
-          qr: collectQr,
-          providerStatus: collectStatus,
+          referenceCode: collection.reference_code ?? "",
+          qr: collection.qr,
+          providerStatus: collection.provider_status,
         });
       },
     );
-  }, [sale, run]);
+  }, [sale, runChange]);
 
   const verifyFactusPay = useCallback(async (): Promise<void> => {
     const current = factusPay;

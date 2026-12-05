@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   formatCopMicros,
   formatCopPesos,
@@ -53,6 +53,11 @@ export function CashPaymentDialog({
   previewPayable,
   onClose,
   onConfirm,
+  methods,
+  alternative,
+  summary,
+  cashSettings,
+  feedback,
 }: {
   readonly open: boolean;
   readonly busy: boolean;
@@ -61,6 +66,11 @@ export function CashPaymentDialog({
   readonly previewPayable: bigint | null;
   readonly onClose: () => void;
   readonly onConfirm: (tendered: string) => void;
+  readonly methods?: ReactNode;
+  readonly alternative?: ReactNode;
+  readonly summary?: ReactNode;
+  readonly cashSettings?: ReactNode;
+  readonly feedback?: ReactNode;
 }): React.JSX.Element | null {
   const titleId = useId();
   const descriptionId = useId();
@@ -77,6 +87,8 @@ export function CashPaymentDialog({
     ? receivedTotal * 1_000_000n - previewPayable
     : null;
   const controlsDisabled = busy || !canRegister || confirming;
+  const compact = methods !== undefined;
+  const cashVisible = alternative === undefined;
 
   useEffect(() => {
     if (!open) {
@@ -110,9 +122,12 @@ export function CashPaymentDialog({
         return;
       }
       if (event.key !== "Tab" || dialogRef.current === null) return;
-      const focusable = dialogRef.current.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      );
+      const focusable = Array.from(dialogRef.current.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])',
+      )).filter(element => {
+        const details = element.closest("details:not([open])");
+        return !element.closest("[hidden]") && (!details || element.tagName === "SUMMARY");
+      });
       if (focusable.length === 0) return;
       const first = focusable[0]!;
       const last = focusable[focusable.length - 1]!;
@@ -195,66 +210,23 @@ export function CashPaymentDialog({
     </div>
   );
 
-  return (
-    <div className="pos-cash-dialog-root" data-testid="cash-payment-dialog-root">
-      <button
-        type="button"
-        className="pos-cash-dialog-backdrop"
-        aria-label="Cerrar cobro en efectivo sin cobrar"
-        data-testid="cash-payment-dialog-backdrop"
-        onClick={onClose}
-      />
-      <div
-        ref={dialogRef}
-        className="pos-cash-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={descriptionId}
-        data-testid="cash-payment-dialog"
-      >
-        <header className="pos-cash-dialog-header">
-          <div>
-            <h2 id={titleId}>Cobro en efectivo</h2>
-            <p id={descriptionId}>
-              Cuenta billetes, monedas o escribe el importe. Cerrar no registra el pago; sólo confirma el cobro.
-            </p>
-          </div>
-          <button
-            ref={closeRef}
-            type="button"
-            className="pos-cash-dialog-close"
-            data-testid="close-cash-payment-dialog"
-            aria-label="Cerrar sin cobrar"
-            onClick={onClose}
-          >
-            Cerrar
-          </button>
-        </header>
-
-        <div className="pos-cash-dialog-totals" aria-live="polite">
-          <div>
-            <span>A cobrar en este pago</span>
-            <strong data-testid="cash-dialog-payable">
-              {previewPayable !== null ? formatCopMicros(previewPayable) : payableAmountLabel}
-            </strong>
-          </div>
-          <div>
-            <span>Dinero recibido</span>
-            <strong data-testid="tendered-display">{formatCopPesos(receivedTotal)}</strong>
-          </div>
-          {previewDelta !== null && (
-            <div
-              data-testid="cash-change-estimate"
-              role="status"
-              data-coverage={previewDelta >= 0n ? "change" : "shortage"}
-            >
-              <span>{previewDelta >= 0n ? "Cambio estimado" : "Falta para cubrir"}</span>
-              <strong>{formatCopMicros(previewDelta >= 0n ? previewDelta : -previewDelta)}</strong>
-            </div>
-          )}
-        </div>
-
+  const manualInput = (
+    <label>
+              Efectivo recibido (COP)
+              <input
+                aria-label="Efectivo recibido (COP)"
+                inputMode="numeric"
+                value={manualTendered}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (/^\d{0,12}$/.test(value)) setManualTendered(value.replace(/^0+(?=\d)/, ""));
+                }}
+                disabled={controlsDisabled}
+                placeholder="0"
+              />
+            </label>
+  );
+  const cashTools = (<>
         <div className="pos-cash-dialog-tabs" role="tablist" aria-label="Contador de efectivo">
           {([
             ["billetes", "Billetes"],
@@ -305,20 +277,7 @@ export function CashPaymentDialog({
             hidden={tab !== "calculadora"}
             data-testid="cash-panel-calculadora"
           >
-            <label>
-              Efectivo recibido (COP)
-              <input
-                aria-label="Efectivo recibido (COP)"
-                inputMode="numeric"
-                value={manualTendered}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  if (/^\d{0,12}$/.test(value)) setManualTendered(value.replace(/^0+(?=\d)/, ""));
-                }}
-                disabled={controlsDisabled}
-                placeholder="0"
-              />
-            </label>
+            {!compact && manualInput}
             <p className="pos-cash-keypad-label">Importe adicional o ingreso manual (COP)</p>
             <div className="pos-calculator-grid" aria-label="Teclado numérico de efectivo">
               {calculatorKeys.map((key) => (
@@ -335,13 +294,83 @@ export function CashPaymentDialog({
           </div>
         </div>
 
+  </>);
+
+  return (
+    <div className="pos-cash-dialog-root" data-testid="cash-payment-dialog-root">
+      <button
+        type="button"
+        className="pos-cash-dialog-backdrop"
+        aria-label={compact ? "Volver al carrito" : "Cerrar cobro en efectivo sin cobrar"}
+        tabIndex={-1}
+        data-testid="cash-payment-dialog-backdrop"
+        onClick={onClose}
+      />
+      <div
+        ref={dialogRef}
+        className="pos-cash-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={descriptionId}
+        data-testid="cash-payment-dialog"
+      >
+        <header className="pos-cash-dialog-header">
+          <div>
+            <h2 id={titleId}>{compact ? "Cobrar venta" : "Cobro en efectivo"}</h2>
+            <p id={descriptionId}>
+              {compact ? "Elige cómo recibe el pago. Volver al carrito no registra ningún cobro." : "Cuenta billetes, monedas o escribe el importe. Cerrar no registra el pago; sólo confirma el cobro."}
+            </p>
+          </div>
+          <button
+            ref={closeRef}
+            type="button"
+            className="pos-cash-dialog-close"
+            data-testid="close-cash-payment-dialog"
+            aria-label={compact ? "Volver al carrito" : "Cerrar sin cobrar"}
+            onClick={onClose}
+          >
+            {compact ? "Volver" : "Cerrar"}
+          </button>
+        </header>
+
+        {summary}
+        {methods}
+        {cashVisible ? <>
+        {cashSettings}
+        {compact && <div className="pos-checkout-tender">{manualInput}</div>}
+        <div className="pos-cash-dialog-totals" aria-live="polite">
+          <div>
+            <span>A cobrar en este pago</span>
+            <strong data-testid="cash-dialog-payable">
+              {previewPayable !== null ? formatCopMicros(previewPayable) : payableAmountLabel}
+            </strong>
+          </div>
+          <div>
+            <span>Dinero recibido</span>
+            <strong data-testid="tendered-display">{compact && tendered === "" ? "Importe exacto" : formatCopPesos(receivedTotal)}</strong>
+          </div>
+          {previewDelta !== null && (
+            <div
+              data-testid="cash-change-estimate"
+              role="status"
+              data-coverage={previewDelta >= 0n ? "change" : "shortage"}
+            >
+              <span>{previewDelta >= 0n ? "Cambio estimado" : "Falta para cubrir"}</span>
+              <strong>{formatCopMicros(previewDelta >= 0n ? previewDelta : -previewDelta)}</strong>
+            </div>
+          )}
+        </div>
+
+        {compact ? <details className="pos-checkout-extras"><summary>Contador de billetes, monedas y calculadora</summary>{cashTools}</details> : cashTools}
+
         <footer className="pos-cash-dialog-footer">
           <p className="pos-payment-note">
             La selección sólo cuenta efectivo. El cambio definitivo lo calcula el servicio al confirmar el cobro; no se registra un pago por tocar una denominación ni al cerrar.
           </p>
           <div className="pos-cash-dialog-actions">
             <button type="button" data-testid="cancel-cash-payment-dialog" onClick={onClose}>
-              Cancelar
+              {compact ? "Volver al carrito" : "Cancelar"}
             </button>
             <button
               type="button"
@@ -350,10 +379,12 @@ export function CashPaymentDialog({
               disabled={controlsDisabled}
               onClick={confirmPayment}
             >
-              Confirmar cobro en efectivo
+              {compact ? "Confirmar cobro" : "Confirmar cobro en efectivo"}
             </button>
           </div>
         </footer>
+        </> : alternative}
+        {feedback}
       </div>
     </div>
   );

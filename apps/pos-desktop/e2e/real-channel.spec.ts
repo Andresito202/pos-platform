@@ -275,7 +275,6 @@ test("un cajero vende de verdad: Electron real → canal real → servicio real"
   });
 
   // Efectivo abre el diálogo; sólo Confirmar registra el pago (SalePanel).
-  await page.getByTestId("charge-cash-button").click();
   await expect(page.getByTestId("cash-payment-dialog")).toBeVisible({ timeout: 15_000 });
   await page.getByTestId("confirm-cash-payment-button").click();
 
@@ -408,6 +407,7 @@ test("un cajero vende de verdad: Electron real → canal real → servicio real"
   await expect(page.getByTestId("sale-created")).toBeVisible({ timeout: 15_000 });
 
   const pendingSale = (await page.getByTestId("sale-id").textContent())?.trim() ?? "";
+  await page.getByTestId("close-cash-payment-dialog").click();
   expect(pendingSale).not.toBe(saleId);
   await page.getByRole("button", { name: "Comprobantes", exact: true }).click();
   await page.getByTestId("receipt-sale-id-input").fill(pendingSale);
@@ -419,9 +419,8 @@ test("un cajero vende de verdad: Electron real → canal real → servicio real"
   await page.getByRole("button", { name: "Caja y ventas", exact: true }).click();
   await page.getByTestId("reset-button").click();
   await expect(page.getByTestId("sale-error")).toHaveText("Completa la venta antes de iniciar otra.");
+  await page.getByTestId("create-sale-button").click();
   await expect(page.getByTestId("sale-id")).toHaveText(pendingSale);
-
-  await page.getByTestId("charge-cash-button").click();
   await expect(page.getByTestId("cash-payment-dialog")).toBeVisible({ timeout: 15_000 });
   await page.getByTestId("confirm-cash-payment-button").click();
   await expect(page.getByTestId("sale-completed")).toBeVisible({ timeout: 15_000 });
@@ -479,6 +478,7 @@ test("Caja cobra en dos transferencias con aprobación manual y saldo persistido
     await expect(page.getByTestId("quantity-input")).toBeVisible({ timeout: 15_000 });
     await page.getByTestId("quantity-input").fill("1");
     await page.getByTestId("add-item-button").click();
+    await page.getByText("Carritos en espera", { exact: true }).click();
     await page.getByLabel("Referencia del cliente en espera").fill("Transferencia de prueba");
     await page.getByTestId("hold-cart").click();
     await expect(page.getByTestId("cart-line")).toHaveCount(0);
@@ -488,6 +488,7 @@ test("Caja cobra en dos transferencias con aprobación manual y saldo persistido
     await page.getByTestId("create-sale-button").click();
     await expect(page.getByTestId("sale-created")).toBeVisible({ timeout: 15_000 });
 
+    await page.getByTestId("charge-transfer-button").click();
     const payable = (await page.getByTestId("payable-amount").getAttribute("data-amount"))!;
     const [pesos, micros] = payable.split(".");
     const remainder = `${BigInt(pesos!) - 1n}.${micros}`;
@@ -746,7 +747,6 @@ test("la emisión fiscal se dispara desde la pantalla y dice la verdad sobre por
   await page.getByTestId("add-item-button").click();
   await page.getByTestId("create-sale-button").click();
   await expect(page.getByTestId("sale-created")).toBeVisible({ timeout: 15_000 });
-  await page.getByTestId("charge-cash-button").click();
   await expect(page.getByTestId("cash-payment-dialog")).toBeVisible({ timeout: 15_000 });
   await page.getByTestId("confirm-cash-payment-button").click();
   await expect(page.getByTestId("sale-completed")).toBeVisible({ timeout: 15_000 });
