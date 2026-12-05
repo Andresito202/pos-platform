@@ -754,11 +754,10 @@ test("la emisión fiscal se dispara desde la pantalla y dice la verdad sobre por
   await page.getByTestId("product-currency-input").fill("COP");
   await page.getByTestId("register-product-button").click();
   await expect(page.getByTestId("product-registered")).toBeVisible({ timeout: 15_000 });
-  const presentationId = await page.getByTestId("presentation-id").textContent();
-
   await page.getByRole("button", { name: "Inventario", exact: true }).click();
-  await page.getByText("Seleccionar por referencia interna", {exact:true}).click();
-  await page.getByTestId("inventory-presentation-input").fill(presentationId!);
+  await page.getByTestId("inventory-barcode-input").fill(barcode);
+  await page.getByTestId("inventory-find-product").click();
+  await expect(page.getByTestId("inventory-selected-product")).toContainText("Producto facturable");
   await page.getByTestId("receive-quantity-input").fill("5");
   await page.getByTestId("receive-reason-input").fill("PURCHASE");
   await page.getByTestId("receive-stock-button").click();
