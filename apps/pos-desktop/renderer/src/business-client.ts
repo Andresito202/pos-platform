@@ -1,4 +1,4 @@
-import { OfferAlertsSchema, OfferRenewalPreviewSchema } from "@pos-platform/contracts";
+import { OfferAlertsSchema, OfferRenewalPreviewSchema, OfferRenewalReservationSchema } from "@pos-platform/contracts";
 import { TargetedOffersListSchema } from "@pos-platform/contracts";
 import { BUSINESS_API, BusinessContextsSchema, CashRegisterPageSchema, CashRegisterMasterRowSchema,
   BusinessScopeSchema, type CashRegisterMasterRow, type CashRegisterCreateRequest, uuidV7 } from "@pos-platform/contracts";
@@ -19,6 +19,8 @@ export class BusinessClient {
   private csrf: string | null = null;
   private targetedOffersAllowed=false;
   private offerCampaignsAllowed=false;
+  private renewalReservationsAllowed=false;
+  get hasRenewalReservations(){return this.csrf!==null&&this.renewalReservationsAllowed;}
   get hasOfferCampaigns(){return this.csrf!==null&&this.offerCampaignsAllowed;}
   get hasTargetedOffers(){return this.csrf!==null && this.targetedOffersAllowed;}
   get hasSession() { return this.csrf !== null; }
@@ -51,6 +53,7 @@ export class BusinessClient {
     this.csrf = null;
     this.targetedOffersAllowed=false;
     this.offerCampaignsAllowed=false;
+    this.renewalReservationsAllowed=false;
     const { turnstileSiteKey } = await this.loginPublicConfig(signal);
     const turnstileToken = turnstileSiteKey === null ? undefined : await acquireTurnstileToken(turnstileSiteKey, signal);
     const start = await this.post("login/begin", { email, password, ...(turnstileToken ? { turnstileToken } : {}) }, signal);
@@ -66,6 +69,7 @@ export class BusinessClient {
     this.csrf = completed.csrfToken;
     this.targetedOffersAllowed=completed.targetedOffers===true;
     this.offerCampaignsAllowed=completed.offerCampaigns===true;
+    this.renewalReservationsAllowed=completed.renewalReservations===true;
   }
   async authorizeNative(request:string,signal:AbortSignal){
     if(!this.csrf||!/^[A-Za-z0-9_-]{43}$/.test(request))throw Error("Solicitud Android inválida.");
@@ -80,6 +84,7 @@ export class BusinessClient {
   async offerAlerts(signal?:AbortSignal){return OfferAlertsSchema.parse(await this.post("offer-alerts/list",{},signal));}
   async acceptOffer(id:string,signal?:AbortSignal){return OfferAlertsSchema.parse(await this.post("offer-alerts/accept",{id},signal));}
   async previewOfferRenewal(id:string,signal?:AbortSignal){return OfferRenewalPreviewSchema.parse(await this.post("offer-alerts/renewal-preview",{id},signal));}
+  async reserveOfferRenewal(id:string,signal?:AbortSignal){return OfferRenewalReservationSchema.parse(await this.post("offer-alerts/renewal-reserve",{id},signal));}
   async acknowledgeOffer(id:string,signal?:AbortSignal){return OfferAlertsSchema.parse(await this.post("offer-alerts/ack",{id},signal));}
   async targetedOffers(){return TargetedOffersListSchema.parse(await this.post("targeted-offers/list",{}));}
   async contexts() { return BusinessContextsSchema.parse(await this.post("contexts", {})); }

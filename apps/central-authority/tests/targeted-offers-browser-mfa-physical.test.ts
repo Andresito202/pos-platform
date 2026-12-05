@@ -1,7 +1,7 @@
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { createServer, request } from "node:https";
 import { describe, expect, it } from "vitest";
-import { BusinessAdministrationProvisionSchema, uuidV7 } from "@pos-platform/contracts";
+import { BusinessAdministrationProvisionSchema, addLicenseCalendarMonths, uuidV7 } from "@pos-platform/contracts";
 import { createPostgresPool } from "@pos-platform/database-postgres";
 import { createBusinessAdministrationHandler } from "../src/business-administration-http.js";
 import { createGlobalAdministrationHandler } from "../src/global-administration-http.js";
@@ -105,7 +105,7 @@ describe.skipIf(!adminUrl || !runtimeUrl)("targeted offers with real HTTPS and W
           sql_lock_ms:2000,sql_statement_ms:10000,maximum_body_bytes:16384,maximum_pending_flows:10,
           requests_per_window:100,maximum_buckets:100,request_window_ms:60000,maximum_login_per_account:10,login_window_ms:60000,maximum_login_per_address:50},
       });
-      const businessHttp=createBusinessAdministrationHandler(runtime,businessPolicy,rejection,null,null,false,true,true,true);
+      const businessHttp=createBusinessAdministrationHandler(runtime,businessPolicy,rejection,null,null,false,true,true,true,true);
       server.on("request",(req,res)=>{void (req.url?.startsWith(globals)?platformHttp:businessHttp)(req,res);});
 
       function post(route:string,body:unknown={},auth:Record<string,string>={}){
@@ -238,17 +238,39 @@ describe.skipIf(!adminUrl || !runtimeUrl)("targeted offers with real HTTPS and W
       expect(estimate.body).toEqual({status:"PREVIEW",planName:"Comercio Anual",billingModel:"ANNUAL",currency:"COP",
         dueAt:firstPayment.dueAt,eligibleUntilExclusive:draftOffer.expiresAt,
         regularMinor:7_000_000,discountMinor:900_000,estimatedTotalMinor:6_100_000});
+      const reserve=businesses+"offer-alerts/renewal-reserve";
+      expect((await post(reserve,{id:unreadId},other)).status).toBe(404);
+      expect((await post(reserve,{id:unreadId,discountMinor:1},business)).status).toBe(400);
+      const reservations=await Promise.all([post(reserve,{id:unreadId},business),post(reserve,{id:unreadId},business)]);
+      for(const response of reservations){
+        expect(response.status).toBe(200);
+        expect(response.body).toEqual({status:"RESERVED",paymentStatus:"NOT_REQUESTED",
+          periodStart:firstPayment.dueAt,periodEnd:addLicenseCalendarMonths(firstPayment.dueAt,12),
+          eligibleUntilExclusive:draftOffer.expiresAt,regularMinor:7_000_000,discountMinor:900_000,totalMinor:6_100_000});
+      }
+      expect((await admin.query("SELECT count(*)::int AS n FROM subscriptions.subscription_renewal_reservations")).rows[0].n).toBe(1);
+      const competing=await campaign({mode:"ONE",recipient:scope},1);
+      const pending=(await post(alertList,{},business)).body.offers as Array<{id:string}>;
+      const secondId=pending.find(row=>row.id!==unreadId)!.id;
+      expect((await post(accept,{id:secondId},business)).status).toBe(200);
+      expect((await post(reserve,{id:secondId},business)).status).toBe(409);
+      expect((await post(globals+"offer-campaigns/revoke",{id:one},global)).body).toMatchObject({status:"REVOKED"});
+      expect((await post(reserve,{id:secondId},business)).status).toBe(200);
+      expect((await admin.query("SELECT count(*)::int AS n FROM subscriptions.subscription_renewal_reservations")).rows[0].n).toBe(2);
       await seedRecurringLicense(company);
+      expect((await post(alertRenewal,{id:secondId},business)).body).toEqual({status:"REVIEW_REQUIRED"});
+      expect((await post(globals+"offer-campaigns/revoke",{id:competing},global)).status).toBe(200);
       expect((await post(alertRenewal,{id:unreadId},business)).body).toEqual({status:"REVIEW_REQUIRED"});
       const responses=await post(globals+"offer-campaigns/responses",{id:one},global);
       expect(responses.status).toBe(200);
       expect(responses.body).toMatchObject({acceptedCount:1,recipients:[{companyName:"Comercio de prueba A",acceptedAt:expect.any(String)}]});
       expect((await post(globals+"offer-campaigns/responses",{id:one},business)).status).toBe(403);
-      expect((await post(globals+"offer-campaigns/revoke",{id:one},global)).body).toMatchObject({status:"REVOKED"});
-      expect((await post(alertList,{},business)).body).toMatchObject({unreadCount:0,offers:[{id:unreadId,status:"REVOKED",canAccept:false,acceptedAt:expect.any(String)}]});
+      expect((await post(alertList,{},business)).body).toMatchObject({unreadCount:0,
+        offers:expect.arrayContaining([expect.objectContaining({id:unreadId,status:"REVOKED",canAccept:false,acceptedAt:expect.any(String)})])});
       expect((await post(alertRenewal,{id:unreadId},business)).body).toEqual({status:"REVIEW_REQUIRED"});
+      expect((await post(reserve,{id:unreadId},business)).status).toBe(409);
       expect((await post(accept,{id:unreadId},business)).status).toBe(200); // existing receipt, not a second claim
-      expect((await admin.query("SELECT count(*)::int AS n FROM subscriptions.commercial_offer_acceptances")).rows[0].n).toBe(1);
+      expect((await admin.query("SELECT count(*)::int AS n FROM subscriptions.commercial_offer_acceptances")).rows[0].n).toBe(2);
       const multi=await campaign({mode:"SELECTED",recipients:[scope,{tenantId:secondTenant,companyId:acrossCompany}]},2);
       expect((await post(alertList,{},business)).body.unreadCount).toBe(1);
       expect((await post(alertList,{},across)).body.unreadCount).toBe(1);
@@ -265,7 +287,7 @@ describe.skipIf(!adminUrl || !runtimeUrl)("targeted offers with real HTTPS and W
       const all=await campaign({mode:"ALL"},4);
       for(const auth of [business,other,across])expect((await post(alertList,{},auth)).body.unreadCount).toBe(1);
       expect((await post(globals+"offer-campaigns/revoke",{id:all},global)).status).toBe(200);
-      expect((await admin.query("SELECT count(*)::int AS n FROM subscriptions.commercial_offer_campaigns")).rows[0].n).toBe(3);
+      expect((await admin.query("SELECT count(*)::int AS n FROM subscriptions.commercial_offer_campaigns")).rows[0].n).toBe(4);
       expect((await post(businesses+"logout",{},business)).body).toEqual({closed:true});
       expect((await post(businesses+"targeted-offers/list",{},business)).status).toBe(401);
       expect((await admin.query("SELECT count(*)::int AS n FROM payments.payments")).rows[0].n).toBe(2);

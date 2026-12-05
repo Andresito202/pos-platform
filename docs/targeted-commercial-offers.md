@@ -151,3 +151,29 @@ el vínculo persistente al nuevo periodo, regla de elegibilidad estructurada y
 continuidad del artefacto firmado de la caja. La activación existente devuelve
 el artefacto anterior cuando ya está activo; cambiar solo la fecha en Central
 no renueva ese artefacto.
+
+### Reserva de descuento por licencia y periodo (048)
+
+El administrador que ya aceptó la oferta puede guardar el descuento para el
+siguiente periodo con «Reservar descuento para este periodo». Central vuelve a
+leer la oferta vigente, el comercio, la licencia recurrente y la cotización
+original pagada. El siguiente periodo comienza en el vencimiento registrado,
+no el día en que se pide la renovación. El motor congela el precio normal,
+el descuento sobre la base y el total. Repetir devuelve el mismo recibo; si
+otra oferta sigue reservada para ese mismo periodo, no se apilan los descuentos.
+La evidencia no se sobrescribe ni se borra por retiro. Vencimiento y retiro
+invalidan la reserva anterior a efectos de nuevas solicitudes.
+
+El paso se habilita únicamente en PREPRODUCTION con
+`CENTRAL_RENEWAL_RESERVATIONS_ENABLED=1`, la aceptación 047 habilitada y
+el checksum aplicado de `048_subscription_renewal_reservations` en
+`CENTRAL_RENEWAL_RESERVATIONS_MIGRATION_SHA256`. El CLI usa
+`--subscription-renewal-reservations`. Desactivar la bandera no borra evidencia.
+
+La reserva **no** es un recaudo: el estado es `NOT_REQUESTED`. No llama a
+FACTUS Pay, no crea un pago y no cambia la fecha de la licencia. La tabla de
+activaciones actual exige una sola activación pendiente/activa por instalación
+y mantiene inmutable el artefacto emitido. La renovación debe usar una versión
+firmada que reemplace la anterior sin revocar la caja durante la transición.
+Solo se debe habilitar pago cuando se pruebe ese reemplazo y el cruce con el
+importe confirmado en el siguiente periodo.

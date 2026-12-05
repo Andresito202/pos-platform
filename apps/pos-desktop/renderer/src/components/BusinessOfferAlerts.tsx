@@ -3,7 +3,7 @@ import type { BusinessClient } from "../business-client.js";
 import { OfferRenewalEstimate } from "./OfferRenewalEstimate.js";
 import { TargetedOfferDisplay } from "./TargetedOfferDisplay.js";
 
-export function BusinessOfferAlerts({client}:{client:Pick<BusinessClient,"offerAlerts"|"acknowledgeOffer"|"acceptOffer"|"hasOfferCampaigns"|"previewOfferRenewal">}):React.JSX.Element{
+export function BusinessOfferAlerts({client}:{client:Pick<BusinessClient,"offerAlerts"|"acknowledgeOffer"|"acceptOffer"|"hasOfferCampaigns"|"previewOfferRenewal"|"reserveOfferRenewal"|"hasRenewalReservations">}):React.JSX.Element{
   type Alerts=Awaited<ReturnType<typeof client.offerAlerts>>;
   const [value,setValue]=useState<Alerts|null>(null),[error,setError]=useState(false);
   const [busy,setBusy]=useState(false),[accepting,setAccepting]=useState<string|null>(null);

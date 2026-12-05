@@ -200,6 +200,20 @@ if (offerAcceptancesEnabled) {
     throw Error("OFFER_ACCEPTANCES_REGISTERED_SCHEMA_REQUIRED");
   }
 }
+const renewalReservationsEnabled = deployment?.environment === "PREPRODUCTION" && process.env.CENTRAL_RENEWAL_RESERVATIONS_ENABLED === "1";
+if (renewalReservationsEnabled) {
+  const checksum = process.env.CENTRAL_RENEWAL_RESERVATIONS_MIGRATION_SHA256 ?? "";
+  if (!offerAcceptancesEnabled || !/^[a-f0-9]{64}$/.test(checksum)) {
+    await pool.end();
+    throw Error("RENEWAL_RESERVATIONS_PREPRODUCTION_AND_REGISTERED_SCHEMA_REQUIRED");
+  }
+  const applied = await pool.query(`SELECT 1 FROM platform.target_migration_executions
+    WHERE migration_id='048_subscription_renewal_reservations' AND status='APPLIED' AND encode(checksum,'hex')=$1`,[checksum]);
+  if (applied.rowCount !== 1) {
+    await pool.end();
+    throw Error("RENEWAL_RESERVATIONS_REGISTERED_SCHEMA_REQUIRED");
+  }
+}
 const globalHandler = await (async () => {
   if (!globalProvision || !deployment) return undefined;
   const environment = deployment.environment;
@@ -311,7 +325,7 @@ const businessHandler = await (async () => {
   if (!deployment || deployment.environment === "LOCAL") throw Error("BUSINESS_REAL_DEPLOYMENT_REQUIRED");
   verifyCentralTlsIdentity(deployment, tlsCert, createPrivateKey(tlsKey));
   try { return await prepareBusinessAdministrationRuntime(pool, businessProvision, deployment.origin,
-    deployment.environment === "PREPRODUCTION" && process.env.CENTRAL_COMMERCIAL_PROVISIONING_RECOVERY_ENABLED === "1", targetedOffersEnabled, offerCampaignsEnabled, offerAcceptancesEnabled); }
+    deployment.environment === "PREPRODUCTION" && process.env.CENTRAL_COMMERCIAL_PROVISIONING_RECOVERY_ENABLED === "1", targetedOffersEnabled, offerCampaignsEnabled, offerAcceptancesEnabled, renewalReservationsEnabled); }
   catch (error) { await pool.end(); throw error; }
 })();
 

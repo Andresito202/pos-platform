@@ -51,3 +51,15 @@ export const OfferRenewalPreviewSchema = z.discriminatedUnion("status",[
     regularMinor:renewalMinor,discountMinor:renewalMinor,estimatedTotalMinor:renewalMinor}).strict(),
 ]);
 export type OfferRenewalPreview = z.infer<typeof OfferRenewalPreviewSchema>;
+
+export const OfferRenewalReservationSchema = z.object({
+  status:z.literal("RESERVED"),
+  periodStart:z.string().datetime(),
+  periodEnd:z.string().datetime(),
+  eligibleUntilExclusive:z.string().datetime(),
+  regularMinor:renewalMinor,
+  discountMinor:renewalMinor,
+  totalMinor:renewalMinor,
+  paymentStatus:z.literal("NOT_REQUESTED"),
+}).strict();
+export type OfferRenewalReservation = z.infer<typeof OfferRenewalReservationSchema>;
