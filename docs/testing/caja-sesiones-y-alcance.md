@@ -24,3 +24,21 @@ cobro** conserva el mismo ID. No se libera una reserva al cerrar la interfaz.
 
 Si se perdió una respuesta, se bloquea una nueva operación mientras se reintenta con la misma
 clave de idempotencia. El modal no cambia permisos, contratos fiscales ni liquidación.
+
+## Pantallas de trabajo por perfil
+
+`TARGET foundation validation` conserva dos evidencias distintas:
+
+- **Windows:** el ejecutable del escritorio abre la sesión de cada perfil local contra el
+  servicio y la base de datos desechable. Las capturas incluyen la navegación real. El
+  superadministrador local solo consulta actividad del equipo; no administra empresas ni licencias.
+- **Electron en Linux:** el recorrido de venta y las aprobaciones de Supervisión usan el
+  canal autenticado y la base de datos; los datos se crean para la prueba. Estas capturas
+  muestran el recorrido sin cuentas de comercio ni transferencias bancarias reales.
+
+Inventario busca el producto por su código de barras en el catálogo antes de operar sobre su
+presentación. Las referencias internas quedan disponibles para soporte. El resumen solo muestra
+cifras que el servicio devuelve para el perfil: un campo no concedido nunca equivale a cero.
+
+La prueba de imagen de Electron verifica que un PNG incrustado se puede mostrar en el ejecutable.
+No autentica con FACTUS Pay ni liquida dinero. El sandbox del proveedor conserva su puerta separada.

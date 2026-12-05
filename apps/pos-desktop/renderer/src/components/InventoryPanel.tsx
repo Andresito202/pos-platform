@@ -2,8 +2,9 @@ import { InventoryBatchPanel } from "./InventoryBatchPanel.js";
 import { InventoryConversionPanel } from "./InventoryConversionPanel.js";
 import { InventoryCsvImport } from "./InventoryCsvImport.js";
 import { InventoryTransformPanel } from "./InventoryTransformPanel.js";
-import { CanonicalPermission, LicenseSectorEntitlement } from "@pos-platform/contracts";
-import { useEffect, useState } from "react";
+import { CatalogItemResultSchema, CanonicalPermission, LicenseSectorEntitlement } from "@pos-platform/contracts";
+import { useEffect, useRef, useState } from "react";
+import { callCommercial } from "../pos-service.js";
 import {
   useInventoryAdmin,
   type AdjustMovement,
@@ -52,8 +53,19 @@ export function InventoryPanel({ permissions, entitlements = new Set(), initialP
 }): React.JSX.Element {
   const inventory = useInventoryAdmin();
   const [presentationId, setPresentationId] = useState("");
+  const [barcode, setBarcode] = useState("");
+  const [productLabel, setProductLabel] = useState<string | null>(null);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [lookupBusy, setLookupBusy] = useState(false);
+  const lookupInFlight = useRef(false);
   const [batchPending,setBatchPending]=useState(false);
-  useEffect(() => { if (initialPresentationId !== null&&!batchPending) setPresentationId(initialPresentationId); }, [initialPresentationId,batchPending]);
+  useEffect(() => {
+    if (initialPresentationId !== null && !batchPending) {
+      setPresentationId(initialPresentationId);
+      setProductLabel(null);
+      setLookupError(null);
+    }
+  }, [initialPresentationId,batchPending]);
   const [receiveType, setReceiveType] = useState<ReceiveMovement>("PURCHASE_RECEIPT");
   const [receiveQuantity, setReceiveQuantity] = useState("");
   const [receiveReason, setReceiveReason] = useState("PURCHASE");
@@ -75,6 +87,35 @@ export function InventoryPanel({ permissions, entitlements = new Set(), initialP
   const stock = canReadStock && !inventory.pending && !batchPending && inventory.stock?.presentationId === target
     ? inventory.stock.result : null;
 
+  const canLookUpProduct = permissions.has(CanonicalPermission.CATALOG_PRODUCT_READ);
+  async function findProduct() {
+    const value = barcode.trim();
+    if (!canLookUpProduct || !value || lookupInFlight.current || inventory.busy || inventory.pending || batchPending) return;
+    lookupInFlight.current = true;
+    setLookupBusy(true);
+    setLookupError(null);
+    setProductLabel(null);
+    setPresentationId("");
+    try {
+      const response = await callCommercial("catalog.item.find", { barcode: value });
+      const found = CatalogItemResultSchema.safeParse(response.result);
+      if (response.status === "SUCCEEDED" && found.success && found.data.outcome === "FOUND" &&
+          found.data.presentation_id && found.data.name) {
+        setProductLabel([found.data.name, found.data.presentation_name].filter(Boolean).join(" · "));
+        setPresentationId(found.data.presentation_id);
+      } else {
+        setLookupError(found.success && found.data.outcome === "NOT_FOUND"
+          ? "No encontramos un producto con ese código de barras."
+          : "No se pudo consultar el catálogo. Intenta nuevamente.");
+      }
+    } catch {
+      setLookupError("No se pudo consultar el catálogo. Intenta nuevamente.");
+    } finally {
+      lookupInFlight.current = false;
+      setLookupBusy(false);
+    }
+  }
+
   return (
     <section data-testid="inventory-panel">
       <h2>Existencia</h2>
@@ -83,16 +124,33 @@ export function InventoryPanel({ permissions, entitlements = new Set(), initialP
         <button type="button" disabled={inventory.busy} onClick={() => void inventory.retryPending()}>Reintentar el mismo movimiento</button></div>}
       <div className="pos-form-grid">
 
+      {canLookUpProduct && <form className="pos-form-grid" onSubmit={event => { event.preventDefault(); void findProduct(); }}>
+        <label className="pos-field">Código de barras
+          <input data-testid="inventory-barcode-input" inputMode="numeric" value={barcode}
+            disabled={lookupBusy || inventory.busy || inventory.pending || batchPending}
+            onChange={event => {
+              setBarcode(event.target.value); setPresentationId(""); setProductLabel(null); setLookupError(null);
+            }}/>
+        </label>
+        <button type="submit" data-testid="inventory-find-product" disabled={lookupBusy || inventory.busy ||
+          inventory.pending || batchPending || !barcode.trim()}>
+          {lookupBusy ? "Buscando…" : "Buscar producto"}
+        </button>
+        {productLabel && <p role="status" data-testid="inventory-selected-product"><strong>{productLabel}</strong></p>}
+        {lookupError && <p role="alert">{lookupError}</p>}
+      </form>}
+      <details open={!canLookUpProduct || undefined}><summary>Seleccionar por referencia interna</summary>
       <label className="pos-field">ID de presentación
       <input
         data-testid="inventory-presentation-input"
         aria-label="ID de presentación"
         value={presentationId}
-        onChange={(e) => { setPresentationId(e.target.value); }}
+        onChange={(e) => { setPresentationId(e.target.value); setProductLabel(null); setLookupError(null); }}
         placeholder="ID de presentación"
-        disabled={inventory.busy || inventory.pending || batchPending}
+        disabled={inventory.busy || inventory.pending || batchPending || lookupBusy}
       />
       </label>
+      </details>
       {(permissions.has(CanonicalPermission.INVENTORY_STOCK_RECEIVE) || permissions.has(CanonicalPermission.INVENTORY_STOCK_ADJUST)) && <label className="pos-field">Fecha de negocio
       <input
         data-testid="inventory-business-date-input"

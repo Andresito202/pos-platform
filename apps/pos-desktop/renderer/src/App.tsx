@@ -182,7 +182,7 @@ function LocalApp(): React.JSX.Element {
     }
 
     if (localSession.role === "ADMINISTRADOR" && permissions.has("AUDIT_EVENT_READ")) {
-      result.push({ id: "dashboard", label: "Dashboard", render: () => <AdministrativeControlPanel /> });
+      result.push({ id: "dashboard", label: "Resumen del negocio", render: () => <AdministrativeControlPanel /> });
     }
 
     if (permissions.has("AUDIT_EVENT_READ")) {
@@ -190,7 +190,7 @@ function LocalApp(): React.JSX.Element {
       // GLOBAL platform portal and never commercial admin.metrics / FACTUS UX.
       result.push({
         id: "admin-audit",
-        label: "Auditoría administrativa",
+        label: "Registro de actividad",
         render: () => <LocalAdministrativeAuditPanel />,
       });
     }
@@ -291,8 +291,8 @@ function LocalApp(): React.JSX.Element {
               : localSession.role === "ADMINISTRADOR"
                 ? "Administración"
                 : localSession.role === "SUPERADMINISTRADOR"
-                  ? "Auditoría"
-                  : "Acceso según permisos"}
+                  ? "Superadministración"
+                  : "Mi caja"}
         </p>
         <nav className="pos-nav">
           {screens.map((screen) => (
@@ -326,8 +326,8 @@ function LocalApp(): React.JSX.Element {
                 : localSession.role === "ADMINISTRADOR"
                   ? "Administración del negocio."
                   : localSession.role === "SUPERADMINISTRADOR"
-                    ? "Auditoría en este dispositivo."
-                    : "Acceso según los permisos de tu sesión."}
+                    ? "Consulta la actividad de este equipo."
+                    : "Registra ventas y consulta tus comprobantes."}
             </p>
           </div>
         </header>
@@ -350,9 +350,10 @@ function LocalApp(): React.JSX.Element {
           )}
         </section>
 
-        <section className="pos-operation" aria-label="Consulta de operaciones">
+        <details className="pos-operation">
+          <summary>Ayuda: revisar una operación</summary>
           <OperationPanel />
-        </section>
+        </details>
       </div>
     </main>
   );

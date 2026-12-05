@@ -46,7 +46,8 @@ export function OperationPanel(): React.JSX.Element {
         type="text"
         value={operationId}
         onChange={(e) => { setOperationId(e.target.value); }}
-        placeholder="ID de operación"
+        aria-label="Número de seguimiento"
+        placeholder="Número de seguimiento"
         disabled={busy}
       />
       <button
@@ -54,7 +55,7 @@ export function OperationPanel(): React.JSX.Element {
         onClick={() => { void handleGetResult(); }}
         disabled={busy || !operationId.trim()}
       >
-        Obtener resultado
+        Consultar estado
       </button>
       <button
         data-testid="confirm-button"

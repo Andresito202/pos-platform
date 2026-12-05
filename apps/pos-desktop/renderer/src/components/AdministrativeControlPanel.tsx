@@ -21,6 +21,7 @@ function MetricCard({
   presentation: AdminMetricPresentation;
   footnote?: string;
 }): React.JSX.Element {
+  if (presentation.availability === "unavailable" || presentation.availability === "forbidden") return <></>;
   return (
     <article className="pos-admin-card" data-metric-state={presentation.availability}>
       <span>{title}</span>
@@ -43,6 +44,10 @@ function LocalAdministrativeControlPanel(): React.JSX.Element {
     metrics.cash_open_shift_count,
     metrics.payments_confirmed_count,
     metrics.payments_confirmed_amount,
+    metrics.payments_confirmed_cash_amount,
+    metrics.payments_confirmed_transfer_amount,
+    metrics.payments_confirmed_qr_amount,
+    metrics.payments_pending_transfer_count,
   ].some((value) => value !== null);
   const queryState = presentAdminMetricQueryState({
     busy: adminMetrics.busy,
@@ -51,12 +56,12 @@ function LocalAdministrativeControlPanel(): React.JSX.Element {
   });
 
   const scopeFootnote =
-    "Esta instalación y sucursal autorizada · SQLite local · no es consolidado multicaja ni de empresa.";
+    "Datos de esta sucursal en este equipo. No incluye otras cajas.";
   const inventoryFootnote =
-    "Stock de sucursal en esta base local · no acredita consolidado de otras cajas.";
+    "Existencias registradas en este equipo.";
   const cumulativeFootnote = `Acumulado histórico · ${scopeFootnote}`;
   const todayFootnote =
-    `Fecha comercial ${metrics.metrics_business_date} (${metrics.metrics_period_timezone}) · filtro por business_date · ${scopeFootnote}`;
+    `Fecha comercial ${metrics.metrics_business_date} · ${scopeFootnote}`;
 
   const salesCount = presentAdminMetricCount(metrics.sales_completed_count, {
     whenNull: "unavailable",
@@ -108,7 +113,7 @@ function LocalAdministrativeControlPanel(): React.JSX.Element {
       {queryState?.availability === "error" && (
         <div className="pos-admin-empty" role="alert" data-metric-state="error">
           <strong>{queryState.label}</strong>
-          <span>{queryState.detail}</span>
+          <span>Reintenta con «Actualizar». No se muestran cifras sin confirmar.</span>
         </div>
       )}
       {queryState?.availability === "loading" && (
@@ -140,25 +145,7 @@ function LocalAdministrativeControlPanel(): React.JSX.Element {
         />
       </div>
 
-      <section className="pos-admin-surface pos-reporting-slots" aria-label="Indicadores próximos">
-        <h3>Próximos indicadores</h3>
-        <p>Estas consultas requieren consolidación o permisos adicionales aún no disponibles.</p>
-        <ul className="pos-reporting-slot-list">
-          {[
-            "Efectivo esperado",
-            "Inventario crítico",
-            "Alertas de sucursal",
-            "Utilidad estimada",
-            "Consolidado multicaja / empresa",
-          ].map((slot) => (
-            <li key={slot} data-metric-state="unavailable">
-              <span>{slot}</span>
-              <strong>Información no disponible</strong>
-              <small>Aún no se puede consultar.</small>
-            </li>
-          ))}
-        </ul>
-      </section>
+      {!queryState && !hasLoadedValue && <p role="status">No hay indicadores disponibles para este perfil en este equipo.</p>}
     </section>
   );
 }
