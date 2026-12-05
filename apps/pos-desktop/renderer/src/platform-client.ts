@@ -1,3 +1,4 @@
+import { FiscalPackagePilotLookupSchema, FiscalPackagePilotEnableSchema, FiscalPackagePilotSuspendSchema, FiscalPackagePilotStatusSchema } from "@pos-platform/contracts";
 import {LicenseAssignmentContextSchema,LicenseAssignmentContextRequestSchema,LicenseAllocationRequestSchema,LicenseActivationPageSchema,LicenseActivationPageRequestSchema,UuidSchema,LicenseOfferDraftSchema,SubscriptionQuoteRequestSchema,SubscriptionPaymentVerifyRequestSchema,SubscriptionBankManualConfirmRequestSchema,type LicenseOfferDraft} from "@pos-platform/contracts";
 import {acquireTurnstileToken} from "./turnstile-token.js";
 export class PlatformRequestError extends Error { constructor(message:string,readonly status:number){super(message);this.name="PlatformRequestError";} }
@@ -12,6 +13,8 @@ const encode=(value:ArrayBuffer)=>btoa(String.fromCharCode(...new Uint8Array(val
  * identifier, password, key or CSRF token is persisted in browser storage. */
 export class PlatformClient{
   private csrf:string|null=null;
+  private fiscalPilot=false;
+  get fiscalPackagePilotAvailable(){return this.fiscalPilot;}
   constructor(private readonly location:Pick<Location,"protocol"|"origin">=window.location,private readonly transport:typeof fetch=(input,init)=>fetch(input,init)){
     if(location.protocol!=="https:")throw Error("La administración requiere el origen HTTPS de Central.");
   }
@@ -48,7 +51,7 @@ export class PlatformClient{
     return{turnstileSiteKey:key};
   }
   async login(email:string,password:string,signal:AbortSignal){
-    this.csrf=null;
+    this.csrf=null;this.fiscalPilot=false;
     const {turnstileSiteKey}=await this.loginPublicConfig(signal);
     const turnstileToken=turnstileSiteKey===null?undefined:await acquireTurnstileToken(turnstileSiteKey,signal);
     const start=await this.post("login/begin",{email,password,...(turnstileToken?{turnstileToken}:{})},signal);
@@ -62,7 +65,16 @@ export class PlatformClient{
         authenticatorData:encode(assertion.authenticatorData),signature:encode(assertion.signature),userHandle:assertion.userHandle?encode(assertion.userHandle):null}}},signal,start.csrfToken);
     if(result.authenticated!==true||result.scope!=="GLOBAL"||typeof result.csrfToken!=="string")throw Error("Central no confirmó la sesión GLOBAL.");
     this.csrf=result.csrfToken;
-    try{await this.post("session",{},signal);}catch(error){await this.logout().catch(()=>undefined);throw error;}
+    try{this.fiscalPilot=(await this.post("session",{},signal)).fiscalPackagePilot===true;}catch(error){await this.logout().catch(()=>undefined);throw error;}
+  }
+  async lookupFiscalPackage(input:unknown){
+    return FiscalPackagePilotStatusSchema.parse(await this.post("fiscal-package-pilot/lookup",FiscalPackagePilotLookupSchema.parse(input)));
+  }
+  async enableFiscalPackage(input:unknown){
+    return FiscalPackagePilotStatusSchema.parse(await this.post("fiscal-package-pilot/enable",FiscalPackagePilotEnableSchema.parse(input)));
+  }
+  async suspendFiscalPackage(input:unknown){
+    return FiscalPackagePilotStatusSchema.parse(await this.post("fiscal-package-pilot/suspend",FiscalPackagePilotSuspendSchema.parse(input)));
   }
   async initializeTenant(request:{
     tenantName:string;

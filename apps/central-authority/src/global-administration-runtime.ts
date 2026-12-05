@@ -1,3 +1,4 @@
+import type { FiscalPackagePilot } from "./fiscal-package-pilot.js";
 import {lstatSync,readFileSync} from "node:fs";
 import {isAbsolute} from "node:path";
 import {GlobalAdministrationProvisionSchema,isSupportedPlatformPasswordVerifier} from "@pos-platform/contracts";
@@ -16,6 +17,7 @@ export async function prepareGlobalAdministrationRuntime(input:{
   pool:Pool;provisionFile:string;origin:string;licenseAuthority:LicenseCapacityAuthority;
   subscriptionFulfillment?:SubscriptionLicenseFulfillment|null;
   factusPay?:SubscriptionFactusPayGateway|null;
+  fiscalPilot?:FiscalPackagePilot;
 }){
   const p=GlobalAdministrationProvisionSchema.parse(JSON.parse(managed(input.provisionFile,32768))),l=p.limits;
   const found=(await input.pool.query(`SELECT current_database() AS db,current_user='pos_platform_app' AND NOT rolsuper AND NOT rolbypassrls
@@ -44,6 +46,7 @@ export async function prepareGlobalAdministrationRuntime(input:{
     ...(p.subscription_collection?{subscriptionCollection:p.subscription_collection}:{}),
     ...(input.factusPay?{factusPay:input.factusPay}:{}),
     ...(input.subscriptionFulfillment?{subscriptionFulfillment:input.subscriptionFulfillment}:{}),
+    ...(input.fiscalPilot?{fiscalPilot:input.fiscalPilot}:{}),
     licenseAuthority:input.licenseAuthority});
   const assets=createGlobalAdministrationAssets({directory:p.renderer.directory,maximumAssetBytes:p.renderer.maximum_asset_bytes,origin:input.origin,
     turnstileEnabled:turnstileSiteKey!==null});

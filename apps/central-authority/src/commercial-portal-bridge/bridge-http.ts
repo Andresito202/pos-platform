@@ -1,3 +1,4 @@
+import { FISCAL_PILOT_BRIDGE_PATH, fiscalPackagePilotProblem, type FiscalPackagePilot } from "../fiscal-package-pilot.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { COMMERCIAL_BRIDGE_KEY_HEADER } from "@pos-platform/contracts";
 import { readCommercialJsonBody, sendCommercialJson } from "../commercial-https-request-boundary.js";
@@ -31,6 +32,7 @@ export function createCommercialPortalBridgeHandler(
   bridge: CommercialPortalBridgeService,
   gate: GlobalSessionGate,
   licenses?: Pick<LicenseCapacityAuthority, "commercialOrderActivationStatus">,
+  fiscalPilot?: FiscalPackagePilot,
 ) {
   return async (request: IncomingMessage, response: ServerResponse): Promise<boolean> => {
     const path = pathOf(request);
@@ -39,6 +41,7 @@ export function createCommercialPortalBridgeHandler(
       path === "/v1/sessions/commercial-bridge/mint" ||
       path === "/v1/commercial/trial/issue" ||
       path === "/v1/commercial/trial/expire-sweep" ||
+      (fiscalPilot !== undefined && path === FISCAL_PILOT_BRIDGE_PATH) ||
       path === "/v1/commercial/provisioning" ||
       path === "/v1/commercial/provisioning/activation-status";
     if (!isBridgePath) return false;
@@ -56,6 +59,17 @@ export function createCommercialPortalBridgeHandler(
       }
 
       bridge.assertBridgeKey(header(request, COMMERCIAL_BRIDGE_KEY_HEADER));
+
+      if (fiscalPilot && path === FISCAL_PILOT_BRIDGE_PATH) {
+        try {
+          const { object } = await readCommercialJsonBody(request, 2048);
+          sendCommercialJson(response, 200, await fiscalPilot.intake(object));
+        } catch (error) {
+          const problem = fiscalPackagePilotProblem(error);
+          sendCommercialJson(response, problem.status, { code: problem.code });
+        }
+        return true;
+      }
 
       if (path === "/v1/sessions/commercial-bridge/mint") {
         const global = await gate.verifyForMint(request);

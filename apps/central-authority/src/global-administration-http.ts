@@ -1,3 +1,4 @@
+import { FISCAL_PILOT_GLOBAL_PREFIX, FISCAL_PILOT_GLOBAL_ROUTES, fiscalPackagePilotProblem, type FiscalPackagePilot } from "./fiscal-package-pilot.js";
 import { InitializeTenant } from "@pos-platform/application";
 import { PostgresOnboardingRepository, type PoolClient } from "@pos-platform/database-postgres";
 import { requireLicenseAdministrator } from "./license-administration.js";
@@ -34,7 +35,7 @@ export interface GlobalAdministrationHttpLimits{
 export function createGlobalAdministrationHandler(input:{pool:Pool;policy:GlobalAdministrationPolicy;limits:GlobalAdministrationHttpLimits;
   fulfillmentPolicies?:readonly FulfillmentPolicyReferences[];subscriptionCollection?:SubscriptionCollectionBinding;
   factusPay?:SubscriptionFactusPayGateway|null;licenseAuthority?:LicenseCapacityAuthority;
-  subscriptionFulfillment?:SubscriptionLicenseFulfillment|null;turnstileSecret?:string|null;turnstileSiteKey?:string|null}){
+  fiscalPilot?:FiscalPackagePilot;subscriptionFulfillment?:SubscriptionLicenseFulfillment|null;turnstileSecret?:string|null;turnstileSiteKey?:string|null}){
   const {policy,limits}=input;
   if(!Object.values(limits).every(n=>Number.isSafeInteger(n)&&n>0))throw Error("GLOBAL_HTTP_EXPLICIT_LIMITS_REQUIRED");
   const turnstileSecret=input.turnstileSecret??null;
@@ -190,12 +191,32 @@ export function createGlobalAdministrationHandler(input:{pool:Pool;policy:Global
         sendCommercialJson(res,200,result);
         return;
       }
+      if (input.fiscalPilot && path && FISCAL_PILOT_GLOBAL_ROUTES.includes(path)) {
+        const session = await sessions.authorize(request, CentralAdministrationOperation.TENANT_INITIALIZE);
+        if (!session) { sendCommercialJson(res,403,{code:"FISCAL_PILOT_PLATFORM_AUTHORITY_REQUIRED"}); return; }
+        try {
+          const operation = path.slice(FISCAL_PILOT_GLOBAL_PREFIX.length);
+          const result = operation === "lookup" ? await input.fiscalPilot.lookup(session,policy.maximumReauthenticationAgeMs,b)
+            : operation === "enable" ? await input.fiscalPilot.enable(session,policy.maximumReauthenticationAgeMs,b)
+            : await input.fiscalPilot.suspend(session,policy.maximumReauthenticationAgeMs,b);
+          sendCommercialJson(res,200,result);
+        } catch (error) {
+          const problem=fiscalPackagePilotProblem(error);
+          sendCommercialJson(res,problem.status,{code:problem.code});
+        }
+        return;
+      }
       const allowed=["/v1/platform/session","/v1/platform/license-offers/list","/v1/platform/license-offers/catalog","/v1/platform/license-offers/save","/v1/platform/license-offers/set-entitlements","/v1/platform/license-offers/publish","/v1/platform/subscription-quotes/create","/v1/platform/subscription-quotes/pending","/v1/platform/subscription-quotes/recover-collection","/v1/platform/subscription-quotes/verify-payment","/v1/platform/subscription-quotes/confirm-bank-manual","/v1/platform/subscription-quotes/fulfillment-status","/v1/platform/licenses/issue","/v1/platform/licenses/allocate","/v1/platform/licenses/revoke-activation","/v1/platform/licenses/activations","/v1/platform/licenses/assignment-context"];
       if(!allowed.includes(path??"")){sendCommercialJson(res,404,{code:"GLOBAL_NOT_FOUND"});return;}
       const session=await sessions.authorize(request,(path==="/v1/platform/licenses/revoke-activation"||path==="/v1/platform/licenses/activations")?CentralAdministrationOperation.LICENSE_REVOKE:
         path?.startsWith("/v1/platform/licenses/")||path?.startsWith("/v1/platform/subscription-quotes/")?CentralAdministrationOperation.LICENSE_ISSUE:CanonicalPermission.LICENSE_PLAN_MANAGE);
       if(!session){sendCommercialJson(res,401,{code:"GLOBAL_AUTHORIZATION_REJECTED"});return;}
-      if(path==="/v1/platform/session"&&exact(b,[])){sendCommercialJson(res,200,{authenticated:true,scope:"GLOBAL",permissions:[CanonicalPermission.LICENSE_PLAN_MANAGE]});return;}
+      if(path==="/v1/platform/session"&&exact(b,[])){
+        const fiscalPackagePilot = input.fiscalPilot && await sessions.authorize(request, CentralAdministrationOperation.TENANT_INITIALIZE);
+        sendCommercialJson(res,200,{authenticated:true,scope:"GLOBAL",permissions:[CanonicalPermission.LICENSE_PLAN_MANAGE],
+          ...(fiscalPackagePilot?{fiscalPackagePilot:true}:{})});
+        return;
+      }
       if(path==="/v1/platform/license-offers/list"&&exact(b,[])){sendCommercialJson(res,200,{offers:await offers.published()});return;}
       if(path==="/v1/platform/license-offers/catalog"&&exact(b,[])){sendCommercialJson(res,200,{offers:await offers.administrativeCatalog(session)});return;}
       if(path==="/v1/platform/license-offers/save"&&exact(b,["offer","expectedVersion","correlationId"])){
