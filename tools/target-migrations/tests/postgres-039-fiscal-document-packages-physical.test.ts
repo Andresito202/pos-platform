@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Pool, type PoolClient } from "pg";
 import { uuidV7 } from "../src/shared.js";
 import { insertFiscalDraft, insertFiscalFoundation, scenario, seedFiscalIntegration } from "./fixtures/fiscal-test-model.js";
@@ -14,12 +14,12 @@ describe.skipIf(!url)("PostgreSQL 039 document package ledger", () => {
   const purchase = uuidV7();
   afterAll(() => pool.end());
 
-  async function inRole<T>(role: "pos_app" | "pos_platform_app", holder: string, work: (client: PoolClient) => Promise<T>) {
+  async function inRole<T>(role: "pos_app" | "pos_platform_app", holder: string, work: (client: PoolClient) => Promise<T>, tenantScope = tenant) {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
       await client.query(role === "pos_app" ? "SET LOCAL ROLE pos_app" : "SET LOCAL ROLE pos_platform_app");
-      await client.query("SELECT set_config('app.tenant_id',$1,true),set_config('app.company_id',$2,true)", [tenant, holder]);
+      await client.query("SELECT set_config('app.tenant_id',$1,true),set_config('app.company_id',$2,true)", [tenantScope, holder]);
       const result = await work(client);
       await client.query("COMMIT");
       return result;
@@ -37,13 +37,16 @@ describe.skipIf(!url)("PostgreSQL 039 document package ledger", () => {
     client.query<{ state: string }>("SELECT fiscal.apply_document_package_movement($1,$2,$3,$4) AS state", [purchase, document, request, action])
       .then((result) => result.rows[0]?.state);
 
-  it("enforces scoped reservations, conservation, replay and durable thresholds", async () => {
+  beforeAll(async () => {
     const offers = await pool.query("SELECT document_count, sale_price_cop, published FROM fiscal.document_package_offers ORDER BY document_count");
     expect(offers.rows.map((offer) => [offer.document_count, Number(offer.sale_price_cop), offer.published])).toEqual([
       [150, 169000, false], [400, 190000, false], [1600, 220000, false], [2500, 260000, false],
       [5000, 290000, false], [10000, 390000, false], [15000, 440000, false], [20000, 490000, false],
       [35000, 820000, false], [50000, 1100000, false], [80000, 1700000, false], [120000, 2160000, false],
     ]);
+  });
+
+  it("enforces scoped reservations, conservation, replay and durable thresholds", async () => {
     await seedFiscalIntegration(fixture, url!);
     await insertFiscalFoundation(fixture, (_role, _tenant, work) => inRole("pos_app", company, work));
     await pool.query("UPDATE organization.companies SET tax_id='90001', tax_id_normalized='90001' WHERE id=$1", [company]);
@@ -124,42 +127,55 @@ describe.skipIf(!url)("PostgreSQL 039 document package ledger", () => {
   }, 30_000);
 
   it("blocks new reservations on a suspended pilot package without blocking reconciliation", async () => {
+    const pilotFixture = scenario(9442);
+    const pilotTax = "90044";
+    const foreignCompany = uuidV7();
+    const inPilotRole = <T>(role: "pos_app" | "pos_platform_app", holder: string, work: (client: PoolClient) => Promise<T>) =>
+      inRole(role, holder, work, pilotFixture.tenant);
+    const asPilotCompany = <T>(work: (client: PoolClient) => Promise<T>) =>
+      inPilotRole("pos_platform_app", pilotFixture.company, work);
+    await seedFiscalIntegration(pilotFixture, url!);
+    await insertFiscalFoundation(pilotFixture, (_role, _tenant, work) => inPilotRole("pos_app", pilotFixture.company, work));
+    await pool.query("UPDATE organization.companies SET tax_id=$2,tax_id_normalized=$2 WHERE id=$1", [pilotFixture.company, pilotTax]);
+    await pool.query(`INSERT INTO organization.companies(id,tenant_id,trade_name,tax_id,tax_id_normalized,timezone,currency_code,status,created_at,updated_at)
+      VALUES($1,$2,'Other pilot holder','90045','90045','America/Bogota','COP','ACTIVE',now(),now())`, [foreignCompany,pilotFixture.tenant]);
+    await pool.query("UPDATE fiscal.document_package_offers SET published=true,validity_days=30,provider_cost_cop=150000 WHERE document_count=400");
     const pilotOrder = uuidV7();
     const paymentRef = "TEST-PILOT-PAYMENT";
     const expiring = new Date(Date.now() - 60_000).toISOString();
     const validUntil = new Date(Date.parse(expiring)+30*86_400_000).toISOString();
-    const scope = [tenant,company,pilotOrder];
-    await inCompany(company,async client=>{
+    const scope = [pilotFixture.tenant,pilotFixture.company,pilotOrder];
+    await asPilotCompany(async client=>{
       await client.query(`INSERT INTO fiscal.package_pilot_orders
         (tenant_id,company_id,id,tax_id,order_id,payment_reference,sku,paid_at,paid_cop,document_count)
-        VALUES($1,$2,$3,'90001','TEST-PILOT-ORDER',$4,'TEST-SKU',now(),169000,150)`,[...scope,paymentRef]);
+        VALUES($1,$2,$3,$5,'TEST-PILOT-ORDER',$4,'TEST-SKU',now(),190000,400)`,[...scope,paymentRef,pilotTax]);
       await client.query(`INSERT INTO fiscal.document_package_purchases
         (tenant_id,company_id,id,tax_id,payment_reference,acquired,provider_cost_cop,sale_price_cop,starts_at,expires_at)
-        VALUES($1,$2,$3,'90001',$3,150,140000,169000,$4,$5)`,[...scope,expiring,validUntil]);
+        VALUES($1,$2,$3,$6,$3,400,150000,190000,$4,$5)`,[...scope,expiring,validUntil,pilotTax]);
       await client.query(`UPDATE fiscal.package_pilot_orders SET state='ENABLED',version=2,purchase_id=id,
         provider_reference='TEST-FACTUS-REF',expires_at=$2,certificate_expires_at=$2 WHERE id=$1`,[pilotOrder,validUntil]);
     });
     const first = uuidV7(), second=uuidV7();
-    await inRole("pos_app",company,async client=>{
-      await insertFiscalDraft(client,{...fixture,n:9440,document:first,source:uuidV7(),preparation1:uuidV7()});
-      await insertFiscalDraft(client,{...fixture,n:9441,document:second,source:uuidV7(),preparation1:uuidV7()});
+    await inPilotRole("pos_app",pilotFixture.company,async client=>{
+      await insertFiscalDraft(client,{...pilotFixture,n:9440,document:first,source:uuidV7(),preparation1:uuidV7()});
+      await insertFiscalDraft(client,{...pilotFixture,n:9441,document:second,source:uuidV7(),preparation1:uuidV7()});
     });
     const reserve = (c:PoolClient,id:string,action:string) => c.query<{state:string}>(
       "SELECT fiscal.apply_document_package_movement($1,$2,$3,$4) AS state",[pilotOrder,id,uuidV7(),action],
     ).then(r=>r.rows[0]?.state);
-    await expect(inCompany(company,c=>reserve(c,first,"RESERVE"))).resolves.toBe("RESERVED");
-    await inCompany(company,async c=>{
+    await expect(asPilotCompany(c=>reserve(c,first,"RESERVE"))).resolves.toBe("RESERVED");
+    await asPilotCompany(async c=>{
       await c.query("UPDATE fiscal.package_pilot_orders SET state='SUSPENDED',version=3 WHERE id=$1",[pilotOrder]);
       await c.query(`INSERT INTO fiscal.package_pilot_events(id,tenant_id,company_id,order_id,actor_id,version,previous_state,next_state,reason)
-        VALUES($1,$2,$3,$4,$5,3,'ENABLED','SUSPENDED','CUSTOMER_REQUEST')`,[uuidV7(),...scope,fixture.user]);
+        VALUES($1,$2,$3,$4,$5,3,'ENABLED','SUSPENDED','CUSTOMER_REQUEST')`,[uuidV7(),...scope,pilotFixture.user]);
     });
-    await expect(inCompany(company,c=>reserve(c,second,"RESERVE"))).rejects.toThrow("FISCAL_PILOT_RESERVATION_DISABLED");
-    await expect(inCompany(company,c=>reserve(c,first,"RELEASE"))).resolves.toBe("RELEASED");
-    await inCompany(otherCompany,async c=>{
+    await expect(asPilotCompany(c=>reserve(c,second,"RESERVE"))).rejects.toThrow("FISCAL_PILOT_RESERVATION_DISABLED");
+    await expect(asPilotCompany(c=>reserve(c,first,"RELEASE"))).resolves.toBe("RELEASED");
+    await inPilotRole("pos_platform_app",foreignCompany,async c=>{
       const result=await c.query("SELECT id FROM fiscal.package_pilot_orders WHERE id=$1",[pilotOrder]);
       expect(result.rowCount).toBe(0);
     });
-    await expect(inRole("pos_app",company,c=>c.query("SELECT id FROM fiscal.package_pilot_orders"))).rejects.toThrow(/permission denied/);
+    await expect(inPilotRole("pos_app",pilotFixture.company,c=>c.query("SELECT id FROM fiscal.package_pilot_orders"))).rejects.toThrow(/permission denied/);
   });
 
 });
