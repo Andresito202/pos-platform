@@ -562,10 +562,9 @@ export function useCommercialSale({ canReadCatalog = false }: { canReadCatalog?:
   /**
    * Cerrar el turno con el efectivo contado.
    *
-   * **La diferencia no se calcula aquí.** El servicio devuelve `expected_cash`,
-   * `counted_amount` y `difference_amount` ya resueltos: restar en la pantalla
-   * sería una segunda verdad sobre el arqueo, y el arqueo es precisamente el
-   * número que nadie puede discutir.
+   * Caja solo confirma el efectivo declarado. El servicio conserva el arqueo
+   * completo para la consulta autorizada; el cajero no recibe la diferencia
+   * ni el saldo esperado, tampoco al reintentar un cierre.
    *
    * `expected_version` es la que trajo la apertura. Si otra terminal cerró el
    * turno entretanto, el servicio responde `VERSION_CONFLICT` y el cajero ve el
