@@ -20,7 +20,8 @@ const auditDirectory=process.env.POS_E2E_AUDIT_DIRECTORY;
 async function captureReal(page:Page,name:string):Promise<void>{
   if(!auditDirectory)return;
   mkdirSync(auditDirectory,{recursive:true});
-  await page.screenshot({path:join(auditDirectory,`${name}.png`),fullPage:true});
+  await expect(page.getByTestId("status-unavailable")).toHaveCount(0);
+  await page.screenshot({path:join(auditDirectory,`${name}.png`),fullPage:true,animations:"disabled"});
 }
 
 test.skip(process.platform!=="win32","Physical Windows DPAPI/named-pipe login required");
@@ -147,6 +148,8 @@ test("real Electron login -> backend RBAC -> SQLite catalogue -> logout -> cashi
     await expect(page.locator(".pos-nav")).toBeVisible({timeout:20000});
     await expect(page.getByRole("button",{name:"Catálogo",exact:true})).toBeVisible();
     await expect(page.getByRole("button",{name:"Inventario",exact:true})).toBeVisible();
+    await expect(page.getByRole("heading",{name:"Resumen del negocio",level:1})).toBeVisible();
+    await expect(page.getByText("Productos en inventario",{exact:true})).toBeVisible();
     await captureReal(page,"real-auth-administrador");
     console.log("REAL_LOCAL_ADMIN_PANEL=PASS");
 
@@ -161,6 +164,14 @@ test("real Electron login -> backend RBAC -> SQLite catalogue -> logout -> cashi
       await page.locator("#pos-local-password").fill(passwords.get(username)!);
       await page.getByRole("button",{name:"Ingresar",exact:true}).click();
       await expect(page.locator(".pos-nav")).toBeVisible({timeout:20000});
+      await expect(page.locator("[data-operator-role]")).toHaveAttribute("data-operator-role",roleLabel.toUpperCase());
+      if(roleLabel==="supervisor") {
+        await expect(page.getByRole("button",{name:"Revisar transferencias",exact:true})).toBeVisible();
+      } else {
+        await expect(page.getByRole("heading",{name:"Registro de actividad",level:1})).toBeVisible();
+        await expect(page.getByText("Consultando eventos…")).toHaveCount(0);
+        await expect(page.getByText("No se pudo consultar el registro.")).toHaveCount(0);
+      }
       await captureReal(page,`real-auth-${roleLabel}`);
       console.log(`REAL_LOCAL_${roleLabel.toUpperCase()}_PANEL=PASS`);
     }

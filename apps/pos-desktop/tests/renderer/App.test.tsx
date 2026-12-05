@@ -200,7 +200,7 @@ describe("App", () => {
 
     await waitFor(() => {
       expect(screen.getByRole("navigation")).toBeTruthy();
-      expect(screen.getByRole("button", { name: "Auditoría administrativa" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Registro de actividad" })).toBeTruthy();
       expect(screen.getByTestId("admin-panel-audit")).toBeTruthy();
     });
 

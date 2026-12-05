@@ -175,6 +175,17 @@ test("un cajero vende de verdad: Electron real → canal real → servicio real"
   });
   expect(runtime).toMatchObject({status:"SUCCEEDED",result:{service_state:"READY",schema_version:"5"}});
 
+  const qrDecodes = await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 4;
+    canvas.height = 4;
+    const image = new Image();
+    image.src = canvas.toDataURL("image/png");
+    await image.decode();
+    return image.naturalWidth === 4;
+  });
+  expect(qrDecodes).toBe(true);
+
   // 1 · El cajero se identifica. La SSA la firma el servicio; el escritorio
   //     sólo la transporta, y nunca afirma identidad por su cuenta.
   const activated = await page.evaluate(async (assertion) => {
@@ -255,9 +266,13 @@ test("un cajero vende de verdad: Electron real → canal real → servicio real"
   await page.getByTestId("quantity-input").fill("2");
   await page.getByTestId("add-item-button").click();
 
+  await expect(page.locator(".pos-nav")).toBeVisible();
+  await expect(page.getByTestId("status-unavailable")).toHaveCount(0);
+  await page.screenshot({path:test.info().outputPath("flujo-cajero-01-carrito.png")});
   await page.getByTestId("create-sale-button").click();
   await expect(page.getByTestId("sale-created")).toBeVisible({ timeout: 15_000 });
 
+  await page.screenshot({path:test.info().outputPath("flujo-cajero-02-efectivo.png")});
   // Instrumentación **sólo de la prueba**: cuenta cuántas veces aparece la
   // señal que gobierna el cha-ching. Producción no se toca.
   await page.evaluate(() => {
@@ -281,6 +296,7 @@ test("un cajero vende de verdad: Electron real → canal real → servicio real"
   // 4 · La venta queda cobrada. Éste es el estado que gobierna el cha-ching:
   //     `sale-completed` sólo se pinta cuando `sale_completed === true`.
   await expect(page.getByTestId("sale-completed")).toBeVisible({ timeout: 15_000 });
+  await page.screenshot({path:test.info().outputPath("flujo-cajero-03-cobro-confirmado.png")});
 
   // 4b · La señal se emite **exactamente una vez**. Ni cero —no habría
   //      cha-ching— ni dos —sonaría repetido para una sola venta—.
@@ -499,6 +515,7 @@ test("Caja cobra en dos transferencias con aprobación manual y saldo persistido
     await expect(page.getByTestId("transfer-pending")).toBeVisible();
     await expect(page.getByTestId("transfer-status")).toHaveText("CREATED");
     await expect(page.getByTestId("transfer-expected-amount")).toHaveText("1.000000");
+    await page.screenshot({path:test.info().outputPath("flujo-cajero-04-transferencia-reportada.png")});
     await expect(page.getByTestId("register-transfer-button")).toBeDisabled();
     const first = await page.getByTestId("transfer-payment-id").textContent();
 
@@ -524,12 +541,16 @@ test("Caja cobra en dos transferencias con aprobación manual y saldo persistido
     try {
       const review = await activateOperator(supervisor, supervisorAssertion);
       await review.getByRole("button", { name: "Revisar transferencias", exact: true }).click();
+      await expect(review.locator(".pos-nav")).toBeVisible();
+      await expect(review.getByTestId("status-unavailable")).toHaveCount(0);
       const approve = async (paymentId: string) => {
         await review.getByLabel("Referencia del pago").fill(paymentId);
         await review.getByRole("button", { name: "Consultar transferencia" }).click();
         await expect(review.locator('[data-transfer-status="pending"]')).toBeVisible();
+        if (paymentId === first) await review.screenshot({path:test.info().outputPath("flujo-supervisor-01-pago-por-aprobar.png")});
         await review.getByRole("button", { name: "Aprobar transferencia manualmente" }).click();
         await expect(review.locator('[data-transfer-status="confirmed"]')).toBeVisible();
+        if (paymentId === first) await review.screenshot({path:test.info().outputPath("flujo-supervisor-02-pago-aprobado.png")});
       };
       const outside = await launchDesktop("other-branch");
       try {
@@ -610,7 +631,10 @@ test("una tienda se monta desde la pantalla: alta, existencia y adquiriente", as
 
   // --- Existencia antes de recibir: no es cero, es «sin movimientos» --------
   await page.getByRole("button", { name: "Inventario", exact: true }).click();
-  await page.getByTestId("inventory-presentation-input").fill(presentationId!.toUpperCase());
+  await page.getByTestId("inventory-barcode-input").fill(barcode);
+  await page.getByTestId("inventory-find-product").click();
+  await expect(page.getByTestId("inventory-selected-product")).toContainText("Panela");
+  await page.screenshot({path:test.info().outputPath("flujo-admin-01-producto-por-codigo.png")});
   await page.getByTestId("get-stock-button").click();
   await expect(page.getByTestId("stock-not-found")).toBeVisible({ timeout: 15_000 });
   expect(await page.getByTestId("stock-found").count()).toBe(0);
@@ -636,6 +660,7 @@ test("una tienda se monta desde la pantalla: alta, existencia y adquiriente", as
   await expect(page.getByTestId("stock-found")).toBeVisible({ timeout: 15_000 });
   expect(await page.getByTestId("stock-quantity").textContent()).toBe("37.000000");
   await page.screenshot({ path: test.info().outputPath("inventario-existencia-local.png"), fullPage: true });
+  await page.getByText("Seleccionar por referencia interna", {exact:true}).click();
   await page.getByTestId("inventory-presentation-input").fill(randomUUID());
   await expect(page.getByTestId("stock-found")).toHaveCount(0);
   await expect(page.getByTestId("inventory-movement")).toHaveCount(0);
@@ -729,10 +754,10 @@ test("la emisión fiscal se dispara desde la pantalla y dice la verdad sobre por
   await page.getByTestId("product-currency-input").fill("COP");
   await page.getByTestId("register-product-button").click();
   await expect(page.getByTestId("product-registered")).toBeVisible({ timeout: 15_000 });
-  const presentationId = await page.getByTestId("presentation-id").textContent();
-
   await page.getByRole("button", { name: "Inventario", exact: true }).click();
-  await page.getByTestId("inventory-presentation-input").fill(presentationId!);
+  await page.getByTestId("inventory-barcode-input").fill(barcode);
+  await page.getByTestId("inventory-find-product").click();
+  await expect(page.getByTestId("inventory-selected-product")).toContainText("Producto facturable");
   await page.getByTestId("receive-quantity-input").fill("5");
   await page.getByTestId("receive-reason-input").fill("PURCHASE");
   await page.getByTestId("receive-stock-button").click();

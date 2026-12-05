@@ -32,19 +32,13 @@ export function LocalAdministrativeAuditPanel(): React.JSX.Element {
       <header className="pos-admin-header">
         <div>
           <span className="pos-admin-eyebrow">AUDITORÍA</span>
-          <h2>Auditoría administrativa</h2>
-          <p>Consulta de acciones administrativas en este dispositivo.</p>
+          <h2>Registro de actividad</h2>
+          <p>Consulta las acciones registradas en este equipo.</p>
         </div>
         <span className="pos-scope-chip">
-          Superadministrador local · sin acceso a la administración de la plataforma
+          Superadministración de este equipo
         </span>
       </header>
-
-      <div className="pos-admin-security-list" aria-label="Ámbitos de acceso">
-        <span>Administrador del negocio: resumen e indicadores del comercio.</span>
-        <span>Superadministrador local: auditoría en este dispositivo.</span>
-        <span>Administración de la plataforma: empresas, licencias y operación central en sus módulos propios.</span>
-      </div>
 
       <section className="pos-admin-surface" aria-label="Registro de auditoría">
         <h3>Registro de auditoría</h3>
@@ -58,25 +52,6 @@ export function LocalAdministrativeAuditPanel(): React.JSX.Element {
         <button type="button" disabled={!page?.has_more || offset + limit > 100000} onClick={() => setOffset(value => value + limit)}>Siguiente</button>
       </section>
 
-      <section className="pos-admin-surface pos-reporting-slots" aria-label="Indicadores de plataforma">
-        <h3>Indicadores de plataforma</h3>
-        <p>Estos indicadores pertenecen a la administración de la plataforma y no se muestran aquí.</p>
-        <ul className="pos-reporting-slot-list">
-          {[
-            "Empresas y licencias",
-            "Planes y suscripciones",
-            "Dispositivos activados",
-            "Estado técnico y sincronización",
-            "Incidentes y auditoría autorizada",
-          ].map((slot) => (
-            <li key={slot} data-metric-state="unavailable">
-              <span>{slot}</span>
-              <strong>Información no disponible</strong>
-              <small>Fuera del alcance de esta pantalla.</small>
-            </li>
-          ))}
-        </ul>
-      </section>
     </section>
   );
 }
