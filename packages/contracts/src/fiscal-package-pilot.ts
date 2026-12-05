@@ -26,4 +26,5 @@ export const FiscalPackagePilotStatusSchema = z.strictObject({
   orderId: externalId, state: z.enum(["AWAITING_PROVIDER","ENABLED","SUSPENDED","EXPIRED"]),
   documents: z.number().int().positive(), version: z.number().int().positive(),
   expiresAt: instant.nullable(),
+  certificateExpiresAt: instant.nullable().optional(),
 });

@@ -57,12 +57,13 @@ export class FiscalPackagePilot {
     finally { c.release(); }
   }
 
-  private status(row: PilotRow) {
+  private status(row: PilotRow, includeCertificate = false) {
     const expired = row.state === "ENABLED" && (row.expires_at === null || row.certificate_expires_at === null ||
       Math.min(row.expires_at.getTime(),row.certificate_expires_at.getTime()) <= Date.now());
     return FiscalPackagePilotStatusSchema.parse({
       orderId: row.order_id, state: expired ? "EXPIRED" : row.state, documents: row.document_count, version:row.version,
       expiresAt:row.expires_at?.toISOString() ?? null,
+      ...(includeCertificate ? { certificateExpiresAt: row.certificate_expires_at?.toISOString() ?? null } : {}),
     });
   }
 
@@ -102,7 +103,7 @@ export class FiscalPackagePilot {
     return this.transaction(o,async c=>{
       const row=(await c.query<PilotRow>("SELECT * FROM fiscal.package_pilot_orders WHERE order_id=$1",[o.orderId])).rows[0];
       if(!row) return reject("FISCAL_PILOT_ORDER_NOT_FOUND");
-      return this.status(row);
+      return this.status(row, true);
     },{sessionId,reauthenticationMs,run:()=>{}});
   }
 
@@ -131,7 +132,7 @@ export class FiscalPackagePilot {
       const updated=(await c.query<PilotRow>(`UPDATE fiscal.package_pilot_orders SET state='ENABLED',version=version+1,
         purchase_id=id,provider_reference=$2,expires_at=$3,certificate_expires_at=$4 WHERE id=$1 RETURNING *`,[row.id,o.providerReference,o.expiresAt,o.certificateExpiresAt])).rows[0]!;
       await this.event(c,o,row,updated,actorId,"PROVIDER_EVIDENCE_VERIFIED");
-      return this.status(updated);
+      return this.status(updated, true);
     },{sessionId,reauthenticationMs,run:id=>{actorId=id;}});
   }
 
@@ -144,7 +145,7 @@ export class FiscalPackagePilot {
       const updated=(await c.query<PilotRow>(`UPDATE fiscal.package_pilot_orders SET state='SUSPENDED',version=version+1
         WHERE id=$1 RETURNING *`,[row.id])).rows[0]!;
       await this.event(c,o,row,updated,actorId,o.reason);
-      return this.status(updated);
+      return this.status(updated, true);
     },{sessionId,reauthenticationMs,run:id=>{actorId=id;}});
   }
   private async event(c:PoolClient,o:{tenantId:string;companyId:string},prior:PilotRow,next:PilotRow,actorId:string,reason:string) {

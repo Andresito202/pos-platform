@@ -7,6 +7,7 @@ const stateLabel = {
   AWAITING_PROVIDER:"Pendiente de alta verificada", ENABLED:"Habilitado en Central (piloto)",
   SUSPENDED:"Suspendido", EXPIRED:"Vencido",
 };
+const colombianDate = new Intl.DateTimeFormat("es-CO", { dateStyle: "long", timeZone: "America/Bogota" });
 const inputText=(data:FormData,name:string)=>String(data.get(name)??"").trim();
 const timestamp = (text:string) => new Date(text + ":00-05:00").toISOString();
 
@@ -38,6 +39,21 @@ export function PlatformFiscalPackagePilot({client}:Props):React.JSX.Element {
     </form>
     {loaded && <section aria-label="Estado fiscal del pedido">
       <p role="status"><strong>{stateLabel[loaded.value.state]}</strong> · {loaded.value.documents} documentos</p>
+      <dl className="pos-form-grid" aria-label="Vigencias registradas">
+        <div>
+          <dt>Certificado de firma digital</dt>
+          <dd>{loaded.value.certificateExpiresAt
+            ? `${Date.parse(loaded.value.certificateExpiresAt) <= Date.now() ? "Vencido el" : "Vence el"} ${colombianDate.format(new Date(loaded.value.certificateExpiresAt))}`
+            : "Pendiente de verificación"}</dd>
+        </div>
+        <div>
+          <dt>Paquete de documentos</dt>
+          <dd>{loaded.value.expiresAt
+            ? colombianDate.format(new Date(loaded.value.expiresAt))
+            : "Pendiente de habilitación"}</dd>
+        </div>
+      </dl>
+      <p>La fecha del certificado proviene de la evidencia registrada en Central. No se emiten ni se cargan certificados aquí.</p>
       {loaded.value.state==="AWAITING_PROVIDER" && <form className="pos-form-grid" onSubmit={event=>{
         event.preventDefault();const d=new FormData(event.currentTarget);
         if(d.get("verified")!=="on")return;
