@@ -61,3 +61,36 @@ retiro desde Superadministración. La prueba detectó que la invocación nativa
 de `fetch` del cliente BUSINESS perdía su receptor válido y no permitía
 iniciar sesión en Chromium; se corrigió el transporte sin cambiar cookies,
 permisos ni MFA. La regresión tiene prueba unitaria.
+
+## Campañas con audiencia y alertas
+
+La migración 046 conserva las ofertas individuales anteriores. En PREPRODUCTION,
+aplicar `postgres:commercial:apply --commercial-offer-campaigns` después de 045;
+configurar `CENTRAL_OFFER_CAMPAIGNS_ENABLED=1` y el hash de 046 en
+`CENTRAL_OFFER_CAMPAIGNS_MIGRATION_SHA256`, conservando las condiciones de 045.
+La nueva sección no opera en producción ni se monta sin ambas verificaciones.
+
+En «Campañas y ofertas privadas», el superadministrador elige un comercio,
+varios comercios por nombre o todos los activos. Revisa nombres, cantidad,
+descuento, vigencia y condiciones antes de confirmar. «Todos» es privado y
+significa solo los comercios activos en la confirmación; no se añaden futuros
+negocios. El límite operativo es 250 por publicación. Si se supera o cambia
+la audiencia/condición de una vista previa, se rechaza sin publicación parcial.
+El servidor confirma una instantánea, escribe todos los destinatarios en una
+transacción, protege el reintento con el mismo identificador y permite el
+retiro de la campaña completa. El historial conserva autor, fecha y alcance.
+
+El administrador ve «Alertas comerciales» y un contador de ofertas sin leer.
+Se actualiza al entrar, volver a la pestaña y cada 30 segundos mientras está
+visible. Marcar una oferta como leída solo afecta a esa membresía. Una oferta
+retirada o vencida deja de contar. No hay email, WhatsApp ni notificación
+del sistema con el navegador cerrado. La página pública de Descuentos
+orienta hacia el panel privado y no muestra porcentajes de campañas.
+No se aplican descuentos a próximos cobros ni se generan pagos.
+
+Validación aislada: autenticación WebAuthn por HTTPS, migración aplicada y
+reintentada, campaña para uno, varios y todos, aislamiento entre empresas y
+organizaciones, cambios de audiencia rechazados, lecturas individuales y
+retiro. Chromium comprobó la vista previa del superadministrador y la alerta
+automática del administrador a 390 px sin actualizar manualmente, junto con
+marcar como leída y retirar. No hubo cobros ni envíos externos.

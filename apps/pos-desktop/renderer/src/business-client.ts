@@ -1,3 +1,4 @@
+import { OfferAlertsSchema } from "@pos-platform/contracts";
 import { TargetedOffersListSchema } from "@pos-platform/contracts";
 import { BUSINESS_API, BusinessContextsSchema, CashRegisterPageSchema, CashRegisterMasterRowSchema,
   BusinessScopeSchema, type CashRegisterMasterRow, type CashRegisterCreateRequest, uuidV7 } from "@pos-platform/contracts";
@@ -17,6 +18,8 @@ export class BusinessHttpRejection extends Error {
 export class BusinessClient {
   private csrf: string | null = null;
   private targetedOffersAllowed=false;
+  private offerCampaignsAllowed=false;
+  get hasOfferCampaigns(){return this.csrf!==null&&this.offerCampaignsAllowed;}
   get hasTargetedOffers(){return this.csrf!==null && this.targetedOffersAllowed;}
   get hasSession() { return this.csrf !== null; }
   constructor(private readonly origin = window.location.origin, private readonly transport: typeof fetch = (input, init) => fetch(input, init)) {
@@ -47,6 +50,7 @@ export class BusinessClient {
   async login(email: string, password: string, tenantId: string, membershipId: string, signal: AbortSignal) {
     this.csrf = null;
     this.targetedOffersAllowed=false;
+    this.offerCampaignsAllowed=false;
     const { turnstileSiteKey } = await this.loginPublicConfig(signal);
     const turnstileToken = turnstileSiteKey === null ? undefined : await acquireTurnstileToken(turnstileSiteKey, signal);
     const start = await this.post("login/begin", { email, password, ...(turnstileToken ? { turnstileToken } : {}) }, signal);
@@ -61,6 +65,7 @@ export class BusinessClient {
     if (completed.authenticated !== true || completed.scope !== "BUSINESS" || typeof completed.csrfToken !== "string") throw Error("Sesión BUSINESS no confirmada.");
     this.csrf = completed.csrfToken;
     this.targetedOffersAllowed=completed.targetedOffers===true;
+    this.offerCampaignsAllowed=completed.offerCampaigns===true;
   }
   async authorizeNative(request:string,signal:AbortSignal){
     if(!this.csrf||!/^[A-Za-z0-9_-]{43}$/.test(request))throw Error("Solicitud Android inválida.");
@@ -72,6 +77,8 @@ export class BusinessClient {
     if(url.origin!==this.origin||url.pathname!=="/android/callback"||url.username||url.password||url.hash||Array.from(url.searchParams.keys()).sort().join(",")!=="code,state")throw Error("Callback Android inválido.");
     window.location.replace(url.toString());
   }
+  async offerAlerts(signal?:AbortSignal){return OfferAlertsSchema.parse(await this.post("offer-alerts/list",{},signal));}
+  async acknowledgeOffer(id:string,signal?:AbortSignal){return OfferAlertsSchema.parse(await this.post("offer-alerts/ack",{id},signal));}
   async targetedOffers(){return TargetedOffersListSchema.parse(await this.post("targeted-offers/list",{}));}
   async contexts() { return BusinessContextsSchema.parse(await this.post("contexts", {})); }
   async list(scope: Scope, after: string | null = null) { return CashRegisterPageSchema.parse(await this.post("cash-registers/list", { ...scope, after })); }

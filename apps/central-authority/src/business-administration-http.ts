@@ -1,3 +1,5 @@
+import { businessOfferAlerts } from "./commercial-offer-campaigns.js";
+import { TargetedOfferRejection } from "./targeted-commercial-offers.js";
 import { listTargetedOffersForBusiness } from "./targeted-commercial-offers.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -30,6 +32,7 @@ export function createBusinessAdministrationHandler(
   turnstileSiteKey: string | null = null,
   commercialOrdersEnabled = false,
   targetedOffersEnabled = false,
+  offerCampaignsEnabled = false,
 ) {
   if ((turnstileSecret === null) !== (turnstileSiteKey === null)) {
     throw Error("BUSINESS_TURNSTILE_PAIR_REQUIRED");
@@ -74,7 +77,8 @@ export function createBusinessAdministrationHandler(
       }
       inspectCommercialHeaders(req);
       if (!limiter.allow(req.socket.remoteAddress ?? "unknown")) { sendCommercialJson(res, 429, { code: "BUSINESS_RATE_LIMITED" }); return; }
-      if (!(targetedOffersEnabled && path === "targeted-offers/list") && !["login/begin", "login/complete", "session", "logout", "contexts", "cash-registers/list", "cash-registers/create", "cash-registers/edit", "cash-registers/retire"].includes(path ?? "")) {
+      if (!(targetedOffersEnabled && path === "targeted-offers/list") &&
+          !(offerCampaignsEnabled && (path==="offer-alerts/list" || path==="offer-alerts/ack")) && !["login/begin", "login/complete", "session", "logout", "contexts", "cash-registers/list", "cash-registers/create", "cash-registers/edit", "cash-registers/retire"].includes(path ?? "")) {
         sendCommercialJson(res, 404, { code: "BUSINESS_NOT_FOUND" }); return;
       }
       const { object: body } = await readCommercialJsonBody(req, l.maximum_body_bytes);
@@ -124,12 +128,23 @@ export function createBusinessAdministrationHandler(
         if (!receipt) { sendCommercialJson(res, 401, { code: "BUSINESS_MFA_REJECTED" }); return; }
         const issued = await issuer.issue(receipt, b2.tenantId, b2.membershipId, cookie);
         res.setHeader("set-cookie", [issued.setCookie, flowCookie("", 0)]);
-        sendCommercialJson(res, 200, { authenticated: true, scope: "BUSINESS", csrfToken: issued.csrfToken, ...(targetedOffersEnabled ? { targetedOffers: true } : {}) }); return;
+        sendCommercialJson(res, 200, { authenticated: true, scope: "BUSINESS", csrfToken: issued.csrfToken, ...(targetedOffersEnabled ? { targetedOffers: true } : {}), ...(offerCampaignsEnabled ? { offerCampaigns: true } : {}) }); return;
       }
       const result = await transaction(async c => {
         const browserRequest = { method: req.method!, origin: policy.origin, fetchSite: "same-origin", cookie, csrfToken: csrf };
         const session = await authority.require(c, browserRequest, path === "logout" ? "LOGOUT" : "OPERATION");
         if (!session) throw new BusinessRejection(401, "BUSINESS_SESSION_REQUIRED");
+        if (offerCampaignsEnabled && (path==="offer-alerts/list" || path==="offer-alerts/ack")) {
+          try {
+            const value=await businessOfferAlerts(c,session,path==="offer-alerts/ack"?"ack":"list",body);
+            if((await authority.require(c,browserRequest))?.sessionId!==session.sessionId)
+              throw new BusinessRejection(401,"BUSINESS_SESSION_REQUIRED");
+            return value;
+          } catch(error){
+            if(error instanceof TargetedOfferRejection)throw new BusinessRejection(error.status,error.code);
+            throw error;
+          }
+        }
         if (path === "targeted-offers/list" && targetedOffersEnabled) {
           if (Object.keys(body).length) throw new BusinessRejection(400,"BUSINESS_REQUEST_INVALID");
           const value = await listTargetedOffersForBusiness(c,session);

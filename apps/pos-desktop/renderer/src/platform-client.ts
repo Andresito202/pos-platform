@@ -1,3 +1,5 @@
+import { OfferCampaignDirectorySchema, OfferCampaignPreviewSchema, OfferCampaignReceiptSchema, OfferCampaignHistorySchema,
+  type OfferCampaignDraft, type OfferCampaignPublish } from "@pos-platform/contracts";
 import { TargetedOfferGlobalListSchema, type TargetedOfferScope, type TargetedOfferPublish } from "@pos-platform/contracts";
 import {LicenseAssignmentContextSchema,LicenseAssignmentContextRequestSchema,LicenseAllocationRequestSchema,LicenseActivationPageSchema,LicenseActivationPageRequestSchema,UuidSchema,LicenseOfferDraftSchema,SubscriptionQuoteRequestSchema,SubscriptionPaymentVerifyRequestSchema,SubscriptionBankManualConfirmRequestSchema,type LicenseOfferDraft} from "@pos-platform/contracts";
 import {acquireTurnstileToken} from "./turnstile-token.js";
@@ -14,6 +16,8 @@ const encode=(value:ArrayBuffer)=>btoa(String.fromCharCode(...new Uint8Array(val
 export class PlatformClient{
   private csrf:string|null=null;
   private targetedOffersAllowed = false;
+  private offerCampaignsAllowed = false;
+  get hasOfferCampaigns(){return this.offerCampaignsAllowed;}
   get hasTargetedOffers(){return this.targetedOffersAllowed;}
   constructor(private readonly location:Pick<Location,"protocol"|"origin">=window.location,private readonly transport:typeof fetch=(input,init)=>fetch(input,init)){
     if(location.protocol!=="https:")throw Error("La administración requiere el origen HTTPS de Central.");
@@ -53,6 +57,7 @@ export class PlatformClient{
   async login(email:string,password:string,signal:AbortSignal){
     this.csrf=null;
     this.targetedOffersAllowed=false;
+    this.offerCampaignsAllowed=false;
     const {turnstileSiteKey}=await this.loginPublicConfig(signal);
     const turnstileToken=turnstileSiteKey===null?undefined:await acquireTurnstileToken(turnstileSiteKey,signal);
     const start=await this.post("login/begin",{email,password,...(turnstileToken?{turnstileToken}:{})},signal);
@@ -66,8 +71,13 @@ export class PlatformClient{
         authenticatorData:encode(assertion.authenticatorData),signature:encode(assertion.signature),userHandle:assertion.userHandle?encode(assertion.userHandle):null}}},signal,start.csrfToken);
     if(result.authenticated!==true||result.scope!=="GLOBAL"||typeof result.csrfToken!=="string")throw Error("Central no confirmó la sesión GLOBAL.");
     this.csrf=result.csrfToken;
-    try{this.targetedOffersAllowed=(await this.post("session",{},signal)).targetedOffers===true;}catch(error){await this.logout().catch(()=>undefined);throw error;}
+    try{const session=await this.post("session",{},signal);this.targetedOffersAllowed=session.targetedOffers===true;this.offerCampaignsAllowed=session.offerCampaigns===true;}catch(error){await this.logout().catch(()=>undefined);throw error;}
   }
+  async campaignDirectory(){return OfferCampaignDirectorySchema.parse(await this.post("offer-campaigns/directory",{}));}
+  async previewCampaign(draft:OfferCampaignDraft){return OfferCampaignPreviewSchema.parse(await this.post("offer-campaigns/preview",draft));}
+  async publishCampaign(input:OfferCampaignPublish){return OfferCampaignReceiptSchema.parse(await this.post("offer-campaigns/publish",input));}
+  async campaignHistory(){return OfferCampaignHistorySchema.parse(await this.post("offer-campaigns/history",{}));}
+  async revokeCampaign(id:string){return OfferCampaignReceiptSchema.parse(await this.post("offer-campaigns/revoke",{id}));}
   async targetedOffers(scope: TargetedOfferScope) {
     return TargetedOfferGlobalListSchema.parse(await this.post("targeted-offers/list",scope));
   }

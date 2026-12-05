@@ -29,15 +29,15 @@ describe.skipIf(!adminUrl || !runtimeUrl)("targeted offers with real HTTPS and W
     const tls = businessTestTls(rpId);
     const server = createServer(tls);
     try {
-      const tenant=uuidV7(), company=uuidV7(), otherCompany=uuidV7();
+      const tenant=uuidV7(), secondTenant=uuidV7(), company=uuidV7(), otherCompany=uuidV7(), acrossCompany=uuidV7();
       await admin.query(`INSERT INTO tenancy.tenants(id,name,status,created_at,updated_at)
-        VALUES($1,'Fixture only','ACTIVE',now(),now())`,[tenant]);
-      for(const [id,name] of [[company,"Comercio de prueba A"],[otherCompany,"Comercio de prueba B"]]){
+        VALUES($1,'Fixture only','ACTIVE',now(),now()),($2,'Second fixture','ACTIVE',now(),now())`,[tenant,secondTenant]);
+      for(const [id,scopeId,name] of [[company,tenant,"Comercio de prueba A"],[otherCompany,tenant,"Comercio de prueba B"],[acrossCompany,secondTenant,"Comercio de prueba C"]]){
         await admin.query(`INSERT INTO organization.companies(id,tenant_id,trade_name,timezone,currency_code,status,created_at,updated_at)
-          VALUES($1,$2,$3,'America/Bogota','COP','ACTIVE',now(),now())`,[id,tenant,name]);
+          VALUES($1,$2,$3,'America/Bogota','COP','ACTIVE',now(),now())`,[id,scopeId,name]);
       }
 
-      async function provision(companyId:string|null) {
+      async function provision(companyId:string|null,memberTenant=tenant) {
         const user=uuidV7(), membership=uuidV7(), factor=uuidV7(),material=uuidV7();
         const email=`${uuidV7()}@example.invalid`, password=randomBytes(24).toString("hex");
         const credentialId=randomBytes(32).toString("base64url");
@@ -67,16 +67,16 @@ describe.skipIf(!adminUrl || !runtimeUrl)("targeted offers with real HTTPS and W
         } else {
           await admin.query(`INSERT INTO tenancy.tenant_memberships
             (id,tenant_id,user_id,membership_type,status,created_by_actor_type,created_at,activated_at)
-            VALUES($1,$2,$3,'ADMIN','ACTIVE','SYSTEM',now(),now())`,[membership,tenant,user]);
+            VALUES($1,$2,$3,'ADMIN','ACTIVE','SYSTEM',now(),now())`,[membership,memberTenant,user]);
           const grant=await admin.query(`INSERT INTO "authorization".user_role_assignments
             (id,tenant_id,tenant_membership_id,role_id,company_id,status,valid_from,created_at,created_by_actor_type)
             SELECT $1,$2,$3,id,$4,'ACTIVE',now(),now(),'SYSTEM' FROM "authorization".roles
-            WHERE code='GENERAL_ADMIN' AND scope_type='BUSINESS' AND status='ACTIVE'`,[uuidV7(),tenant,membership,companyId]);
+            WHERE code='GENERAL_ADMIN' AND scope_type='BUSINESS' AND status='ACTIVE'`,[uuidV7(),memberTenant,membership,companyId]);
           expect(grant.rowCount).toBe(1);
         }
-        return { email,password,membership,credentialId,key:pair.privateKey };
+        return { email,password,membership,memberTenant,credentialId,key:pair.privateKey };
       }
-      const platform = await provision(null), buyer = await provision(company), otherBuyer = await provision(otherCompany);
+      const platform = await provision(null), buyer = await provision(company), otherBuyer = await provision(otherCompany), acrossBuyer = await provision(acrossCompany,secondTenant);
 
       await new Promise<void>((resolve)=>server.listen(0,"127.0.0.1",resolve));
       const address=server.address();
@@ -85,7 +85,7 @@ describe.skipIf(!adminUrl || !runtimeUrl)("targeted offers with real HTTPS and W
       const rejection=await createPlatformPasswordVerifier(randomBytes(24).toString("hex"),"owasp-19m-t2-p1");
       const limits={maximumBodyBytes:16384,maximumPendingFlows:10,requestsPerWindow:100,maximumBuckets:10,requestWindowMs:60000,
         loginWindowMs:60000,maximumLoginPerAddress:50,maximumLoginPerAccount:10};
-      const platformHttp=createGlobalAdministrationHandler({pool:runtime,targetedOffersEnabled:true,limits,policy:{
+      const platformHttp=createGlobalAdministrationHandler({pool:runtime,targetedOffersEnabled:true,offerCampaignsEnabled:true,limits,policy:{
         mode:"ISOLATED_VALIDATION",origin,rpId,policyReference:"TEST_ONLY",rejectionVerifier:rejection,challengeLifetimeMs:60000,
         sessionLifetimeMs:300000,maximumMfaAgeMs:60000,maximumReauthenticationAgeMs:300000,browserLifetimeMs:300000,
         idleTimeoutMs:300000,lockTimeoutMs:2000,statementTimeoutMs:10000,
@@ -105,7 +105,7 @@ describe.skipIf(!adminUrl || !runtimeUrl)("targeted offers with real HTTPS and W
           sql_lock_ms:2000,sql_statement_ms:10000,maximum_body_bytes:16384,maximum_pending_flows:10,
           requests_per_window:100,maximum_buckets:100,request_window_ms:60000,maximum_login_per_account:10,login_window_ms:60000,maximum_login_per_address:50},
       });
-      const businessHttp=createBusinessAdministrationHandler(runtime,businessPolicy,rejection,null,null,false,true);
+      const businessHttp=createBusinessAdministrationHandler(runtime,businessPolicy,rejection,null,null,false,true,true);
       server.on("request",(req,res)=>{void (req.url?.startsWith(globals)?platformHttp:businessHttp)(req,res);});
 
       function post(route:string,body:unknown={},auth:Record<string,string>={}){
@@ -129,7 +129,7 @@ describe.skipIf(!adminUrl || !runtimeUrl)("targeted offers with real HTTPS and W
         sha(rpId).copy(authData);authData[32]=5;authData.writeUInt32BE(1,33);
         const complete=await post(prefix+"login/complete",{
           email:account.email,password:account.password,challenge,
-          ...(prefix===businesses?{tenantId:tenant,membershipId:account.membership}:{}),
+          ...(prefix===businesses?{tenantId:account.memberTenant,membershipId:account.membership}:{}),
           response:{id:account.credentialId,rawId:account.credentialId,type:"public-key",clientExtensionResults:{},response:{
             clientDataJSON:clientData.toString("base64url"),authenticatorData:authData.toString("base64url"),
             signature:sign("sha256",Buffer.concat([authData,sha(clientData)]),account.key).toString("base64url"),
@@ -140,7 +140,7 @@ describe.skipIf(!adminUrl || !runtimeUrl)("targeted offers with real HTTPS and W
         expect(cookie).toContain("Secure; HttpOnly; SameSite=Strict");
         return {cookie:cookie!.split(";",1)[0]!,"x-csrf-token":String(complete.body.csrfToken)};
       }
-      const global = await login(globals,platform), business = await login(businesses,buyer), other = await login(businesses,otherBuyer);
+      const global = await login(globals,platform), business = await login(businesses,buyer), other = await login(businesses,otherBuyer), across = await login(businesses,acrossBuyer);
       expect((await post(globals+"session",{},global)).body).toMatchObject({targetedOffers:true});
       expect((await post(businesses+"targeted-offers/list",{},business)).body).toEqual({offers:[]});
       const scope={tenantId:tenant,companyId:company},id=uuidV7();
@@ -158,6 +158,51 @@ describe.skipIf(!adminUrl || !runtimeUrl)("targeted offers with real HTTPS and W
       expect(revoked.status).toBe(200);
       expect(revoked.body).toMatchObject({offers:[{id,status:"REVOKED"}]});
       expect((await post(businesses+"targeted-offers/list",{},business)).body).toEqual({offers:[]});
+      // Campaign routing shares real GLOBAL/BUSINESS sessions, but delivery and acknowledgments are independent.
+      expect((await post(globals+"session",{},global)).body).toMatchObject({offerCampaigns:true});
+      const directory=await post(globals+"offer-campaigns/directory",{},global);
+      expect(directory.body).toMatchObject({hasMore:false,recipients:[{companyId:company},{companyId:otherCompany},{companyId:acrossCompany}]});
+      const draftOffer={kind:"EARLY_PAYMENT",title:"Aviso privado",terms:"Renovación anual de prueba, no genera cobros.",discountPercent:15,
+        expiresAt:new Date(Date.now()+86400000).toISOString()};
+      const alertList=businesses+"offer-alerts/list", alertAck=businesses+"offer-alerts/ack";
+      async function campaign(audience:unknown, expectedCount:number) {
+        const draft={audience,offer:draftOffer};
+        const p=await post(globals+"offer-campaigns/preview",draft,global);
+        expect(p.status).toBe(200);
+        expect(p.body.recipients).toHaveLength(expectedCount);
+        const req={...draft,id:uuidV7(),previewDigest:p.body.digest,confirm:true};
+        const saved=await post(globals+"offer-campaigns/publish",req,global);
+        expect(saved.status).toBe(200);
+        expect(saved.body).toMatchObject({id:req.id,recipientCount:expectedCount,status:"ACTIVE"});
+        expect((await post(globals+"offer-campaigns/publish",req,global)).body).toEqual(saved.body);
+        expect((await post(globals+"offer-campaigns/publish",{...req,offer:{...draftOffer,title:"Texto cambiado"}},global)).status).toBe(409);
+        return req.id;
+      }
+      const one=await campaign({mode:"ONE",recipient:scope},1);
+      const forBusiness=await post(alertList,{},business);
+      expect(forBusiness.body).toMatchObject({unreadCount:1,offers:[{title:"Aviso privado",unread:true}]});
+      const unreadId=(forBusiness.body.offers as Array<{id:string}>)[0]!.id;
+      expect((await post(alertAck,{id:unreadId},other)).body).toEqual({offers:[],unreadCount:0});
+      expect((await post(alertList,{},business)).body.unreadCount).toBe(1);
+      for(let i=0;i<2;i++)expect((await post(alertAck,{id:unreadId},business)).body).toMatchObject({unreadCount:0,offers:[{id:unreadId,unread:false}]});
+      expect((await post(alertList,{},across)).body).toEqual({offers:[],unreadCount:0});
+      expect((await post(globals+"offer-campaigns/revoke",{id:one},global)).body).toMatchObject({status:"REVOKED"});
+      expect((await post(alertList,{},business)).body).toEqual({offers:[],unreadCount:0});
+      const multi=await campaign({mode:"SELECTED",recipients:[scope,{tenantId:secondTenant,companyId:acrossCompany}]},2);
+      expect((await post(alertList,{},business)).body.unreadCount).toBe(1);
+      expect((await post(alertList,{},across)).body.unreadCount).toBe(1);
+      expect((await post(alertList,{},other)).body.unreadCount).toBe(0);
+      expect((await post(globals+"offer-campaigns/revoke",{id:multi},global)).status).toBe(200);
+      const draft={audience:{mode:"ALL"},offer:draftOffer};
+      const beforeNew=await post(globals+"offer-campaigns/preview",draft,global);
+      const newCompany=uuidV7();
+      await admin.query(`INSERT INTO organization.companies(id,tenant_id,trade_name,timezone,currency_code,status,created_at,updated_at)
+        VALUES($1,$2,'Nuevo comercio de prueba','America/Bogota','COP','ACTIVE',now(),now())`,[newCompany,tenant]);
+      expect((await post(globals+"offer-campaigns/publish",{...draft,id:uuidV7(),previewDigest:beforeNew.body.digest,confirm:true},global)).status).toBe(409);
+      const all=await campaign({mode:"ALL"},4);
+      for(const auth of [business,other,across])expect((await post(alertList,{},auth)).body.unreadCount).toBe(1);
+      expect((await post(globals+"offer-campaigns/revoke",{id:all},global)).status).toBe(200);
+      expect((await admin.query("SELECT count(*)::int AS n FROM subscriptions.commercial_offer_campaigns")).rows[0].n).toBe(3);
       expect((await post(businesses+"logout",{},business)).body).toEqual({closed:true});
       expect((await post(businesses+"targeted-offers/list",{},business)).status).toBe(401);
       expect((await admin.query("SELECT count(*)::int AS n FROM payments.payments")).rows[0].n).toBe(0);
