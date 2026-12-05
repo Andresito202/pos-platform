@@ -513,3 +513,26 @@ Códigos de razón conceptuales pueden incluir:
 ## Regla crítica
 
 La matriz es una referencia de producto. Cada permiso deberá convertirse posteriormente en permisos atómicos, políticas y pruebas negativas.
+
+### Cierre ciego y revisión del arqueo
+
+El operador declara el efectivo y confirma el cierre. El servicio devuelve el
+acuse y, en el primer cierre, el efectivo declarado; nunca devuelve el
+esperado ni la diferencia en `cash.shift.close`. Una respuesta perdida puede
+reintentarse con la misma clave de cierre. El importe no se recalcula en
+pantalla: los tres valores quedan en el registro de auditoría de ese cierre.
+
+La lectura de los 25 últimos cierres usa `admin.metrics.get` con
+`include_cash_reconciliations: true`, y requiere el permiso separado
+`CASH_SHIFT_RECONCILIATION_READ`. La migración 050 (CLI
+`--cash-shift-reconciliation-permission`) lo concede a OWNER, GENERAL_ADMIN y
+SUPERVISOR dentro de sus asignaciones BUSINESS vigentes. En el perfil local
+lo reciben ADMINISTRADOR y SUPERVISOR, no CAJERO ni SUPERADMINISTRADOR de
+auditoría. Un permiso de cierre, auditoría o lectura de agregados no concede
+acceso a estas cifras. El ámbito se deriva de la sesión e instalación; esta
+pantalla no consolida otras cajas ni sucursales remotas.
+
+La vista «Arqueos» es de lectura. No modifica conteos ni registra todavía la
+resolución de un faltante; ese seguimiento requiere un flujo de revisión
+separado. Caja ciega restringe lo que muestra el POS, no sustituye los
+controles físicos ni impide reconstruir montos por vías operativas autorizadas.

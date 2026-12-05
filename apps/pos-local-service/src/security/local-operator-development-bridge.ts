@@ -29,6 +29,7 @@ const CASHIER = [
 
 const SUPERVISOR = [
   // Supervision grants consultation and payment review, not business data entry.
+  CanonicalPermission.CASH_SHIFT_RECONCILIATION_READ,
   CanonicalPermission.SALES_RECEIPT_READ,
   CanonicalPermission.SALES_SALE_CANCEL,
   CanonicalPermission.PAYMENTS_PAYMENT_READ,

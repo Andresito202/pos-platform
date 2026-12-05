@@ -112,7 +112,7 @@ export interface CommercialSaleState {
   readonly lines: readonly CartLine[];
   readonly sale: { readonly saleId: string; readonly payableAmount: string } | null;
   readonly payment: PaymentRegisterCashResult | null;
-  /** Arqueo del turno cerrado: esperado, contado y diferencia. */
+  /** Recibo del conteo físico declarado en el cierre ciego. */
   readonly closedShift: CashShiftCloseResult | null;
   /** Transferencia reportada, a la espera de atestiguación. */
   readonly transfer: RegisteredTransfer | null;
@@ -579,19 +579,22 @@ export function useCommercialSale({ canReadCatalog = false }: { canReadCatalog?:
       setError("INVALID_COUNTED_AMOUNT");
       return;
     }
-    await run<CashShiftCloseResult>(
-      () => callCommercial("cash.shift.close", {
+    await runChange<CashShiftCloseResult>(
+      "cash.shift.close", {
         shift_id: current.shiftId,
         counted_amount: counted,
         expected_version: current.version,
-      }, newIdempotencyKey()),
+      },
       (result) => {
-        setClosedShift(result);
-        // El turno deja de estar abierto sólo si el servicio lo cerró de verdad.
-        if (result.outcome === "CLOSED") setShift(null);
+        if ((result.outcome !== "CLOSED" && result.outcome !== "IDEMPOTENT") || result.shift_id !== current.shiftId) {
+          setError("CASH_CLOSE_ACKNOWLEDGMENT_MISMATCH");
+          return false;
+        }
+        setClosedShift({ ...result, expected_cash: null, difference_amount: null });
+        setShift(null);
       },
     );
-  }, [shift, run]);
+  }, [shift, runChange]);
 
   /**
    * Reportar una transferencia — `UC-PAY-002`.

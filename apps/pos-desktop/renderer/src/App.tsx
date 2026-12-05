@@ -13,6 +13,7 @@ import { InstitutionalWebsiteLink } from "./components/InstitutionalWebsiteLink.
 import { AdministrativeControlPanel } from "./components/AdministrativeControlPanel.js";
 import { TransferReviewPanel } from "./components/TransferReviewPanel.js";
 import { SalePanel } from "./components/SalePanel.js";
+import { CashReconciliationPanel } from "./components/CashReconciliationPanel.js";
 import { ReportExportPanel } from "./components/ReportExportPanel.js";
 import { ReceiptPanel } from "./components/ReceiptPanel.js";
 import { HardwarePanel } from "./components/HardwarePanel.js";
@@ -167,6 +168,10 @@ function LocalApp(): React.JSX.Element {
       "REPORTING_SALES_AGGREGATE_READ", "REPORTING_CASH_AGGREGATE_READ", "REPORTING_PAYMENTS_AGGREGATE_READ",
     ])) {
       result.push({ id: "reports", label: "Reportes", render: () => <ReportExportPanel /> });
+    }
+
+    if (permissions.has("CASH_SHIFT_RECONCILIATION_READ")) {
+      result.push({ id: "cash-reconciliation", label: "Arqueos", render: () => <CashReconciliationPanel /> });
     }
 
     if (permissions.has("SALES_RECEIPT_READ")) {

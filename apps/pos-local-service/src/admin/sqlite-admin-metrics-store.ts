@@ -1,3 +1,4 @@
+import { CashShiftReconciliationSchema } from "@pos-platform/contracts";
 import type { LocalDatabase } from "@pos-platform/database-sqlite";
 import { bigIntToScale6, scale6ToBigInt } from "../money.js";
 import type { SyncScope } from "../sync/durable-sync-store.js";
@@ -76,6 +77,29 @@ export class SqliteAdminMetricsStore {
       scope.tenantId, scope.companyId, scope.branchId, scope.deviceId,
     ) as { count: number };
     return row.count;
+  }
+
+  /** Read the exact amounts committed with the close; never reconstruct from
+   * later movements. The scope is the authenticated installation, not input. */
+  readCashReconciliations(scope: SyncScope) {
+    const rows=this.database.native.prepare(`
+      SELECT s.id AS shift_id,r.code AS cash_register_code,s.closed_at,s.currency_code,a.details_json
+      FROM local_operation_audit a JOIN cash_shift s ON s.id=a.resource_id AND s.tenant_id=a.tenant_id
+        AND s.company_id=a.company_id AND s.branch_id=a.branch_id AND s.origin_device_id=a.device_id
+        AND s.closed_by_actor_id=a.actor_id AND s.closed_at=a.created_at
+      JOIN cash_register r ON r.id=s.cash_register_id AND r.tenant_id=s.tenant_id AND r.company_id=s.company_id AND r.branch_id=s.branch_id
+      WHERE a.tenant_id=? AND a.company_id=? AND a.branch_id=? AND a.device_id=?
+        AND a.action_code='CASH_SHIFT_CLOSED' AND a.resource_type='CASH_SHIFT' AND a.actor_type='USER' AND s.status='CLOSED'
+      ORDER BY a.sequence DESC LIMIT 25`).all(scope.tenantId,scope.companyId,scope.branchId,scope.deviceId) as Array<Record<string,unknown>>;
+    return rows.map(({details_json,...row})=>{
+      const values=JSON.parse(String(details_json)) as Record<string,unknown>;
+      if(values.shift_id!==row.shift_id)throw Error("CASH_RECONCILIATION_EVIDENCE_INVALID");
+      const result=CashShiftReconciliationSchema.parse({...row,expected_cash:values.expected_cash,
+        counted_amount:values.counted_amount,difference_amount:values.difference_amount});
+      if(scale6ToBigInt(result.counted_amount)-scale6ToBigInt(result.expected_cash)!==scale6ToBigInt(result.difference_amount))
+        throw Error("CASH_RECONCILIATION_EVIDENCE_INVALID");
+      return result;
+    });
   }
 
   /**

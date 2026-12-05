@@ -713,20 +713,12 @@ export function SalePanel({ permissions }: { permissions?: ReadonlySet<string> }
       )}
 
       {sale.closedShift !== null && (
-        sale.closedShift.outcome === "CLOSED" ? (
-          <div className="pos-result-success" data-testid="shift-close-result">
-            Turno cerrado · esperado{" "}
-            <span data-testid="shift-expected-cash">{sale.closedShift.expected_cash}</span>
-            {" · contado "}
-            <span data-testid="shift-counted-amount">{sale.closedShift.counted_amount}</span>
-            {" · diferencia "}
-            <strong data-testid="shift-difference">{sale.closedShift.difference_amount}</strong>
-          </div>
-        ) : (
-          /* Un cierre rechazado no se disfraza: el código estable es la única
-             pista accionable que tiene el cajero. */
-          <div className="pos-result-pending" data-testid="shift-close-rejected">{sale.closedShift.outcome}</div>
-        )
+        <div role="status" className="pos-result-success" data-testid="shift-close-result">
+          <strong>Turno cerrado. Conteo registrado.</strong>
+          {sale.closedShift.counted_amount !== null && <> Efectivo declarado:{" "}
+            <span data-testid="shift-counted-amount">{formatScale6Display(sale.closedShift.counted_amount)}</span>.</>}
+          {" "}El supervisor o administrador autorizado revisa el arqueo.
+        </div>
       )}
       </div>
 
