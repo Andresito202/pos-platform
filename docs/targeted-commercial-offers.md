@@ -42,3 +42,14 @@ La prueba física aísla la parte de persistencia en PostgreSQL, usa el rol real
 de Central y una autoridad GLOBAL inyectada: no acredita el login WebAuthn
 de un despliegue. La certificación SMTP/pago y la automatización de campañas
 quedan fuera de este corte.
+
+También hay una prueba independiente de inicio de sesión sin dobles de
+autoridad: `targeted-offers-browser-mfa-physical.test.ts`. Usa las rutas de
+ambos paneles mediante TLS y sesiones de cookies/CSRF reales, con cuentas y
+autenticadores efímeros. Comprueba publicación GLOBAL, lectura BUSINESS,
+exclusión de otra empresa, retiro, cierre de sesión y cero cotizaciones o
+pagos. Solo admite un PostgreSQL desechable en loopback con el nombre de base
+y puerto que exige el modo aislado de Central; recibe
+`TARGETED_MFA_TEST_ADMIN_URL` y `TARGETED_MFA_TEST_RUNTIME_URL`. Requiere las
+migraciones de identidad, roles, límite de login 036 y ofertas 045. No equivale
+a una certificación de un despliegue externo.
