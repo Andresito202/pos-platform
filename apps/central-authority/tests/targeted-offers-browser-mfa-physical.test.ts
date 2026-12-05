@@ -1,7 +1,14 @@
-import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { resolve, join } from "node:path";
+import { SubscriptionQuoteContracts } from "../src/subscription-quote-contracts.js";
+import { LicenseCapacityAuthority, LICENSE_ACTIVATION_PATH } from "../src/license-capacity-authority.js";
+import { createDeviceRequestAuthorization } from "@pos-platform/device-trust";
+import { createHash, generateKeyPairSync, randomBytes, sign, verify } from "node:crypto";
 import { createServer, request } from "node:https";
 import { describe, expect, it } from "vitest";
-import { BusinessAdministrationProvisionSchema, addLicenseCalendarMonths, uuidV7 } from "@pos-platform/contracts";
+import { BusinessAdministrationProvisionSchema, addLicenseCalendarMonths, canonicalSessionTrustJson, uuidV7 } from "@pos-platform/contracts";
 import { createPostgresPool } from "@pos-platform/database-postgres";
 import { createBusinessAdministrationHandler } from "../src/business-administration-http.js";
 import { createGlobalAdministrationHandler } from "../src/global-administration-http.js";
@@ -105,7 +112,7 @@ describe.skipIf(!adminUrl || !runtimeUrl)("targeted offers with real HTTPS and W
           sql_lock_ms:2000,sql_statement_ms:10000,maximum_body_bytes:16384,maximum_pending_flows:10,
           requests_per_window:100,maximum_buckets:100,request_window_ms:60000,maximum_login_per_account:10,login_window_ms:60000,maximum_login_per_address:50},
       });
-      const businessHttp=createBusinessAdministrationHandler(runtime,businessPolicy,rejection,null,null,false,true,true,true,true);
+      const businessHttp=createBusinessAdministrationHandler(runtime,businessPolicy,rejection,null,null,false,true,true,true,true,true);
       server.on("request",(req,res)=>{void (req.url?.startsWith(globals)?platformHttp:businessHttp)(req,res);});
 
       function post(route:string,body:unknown={},auth:Record<string,string>={}){
@@ -181,16 +188,26 @@ describe.skipIf(!adminUrl || !runtimeUrl)("targeted offers with real HTTPS and W
         await admin.query(`INSERT INTO organization.branches(id,tenant_id,company_id,name,timezone,status,created_at,updated_at)
           VALUES($1,$2,$3,'Sucursal de prueba','America/Bogota','ACTIVE',now(),now())`,[branch,tenant,buyerCompany]);
         await admin.query(`INSERT INTO integrations.provider_registry(provider_id,provider_code,display_name,integration_class,status,created_at,updated_at)
-          VALUES($1,$2,'Prueba','OTHER_REVIEW_REQUIRED','ACTIVE',now(),now())`,[provider,code]);
+          VALUES($1,'FACTUS_PAY','Prueba','OTHER_REVIEW_REQUIRED','ACTIVE',now(),now()) ON CONFLICT(provider_code) DO NOTHING`,[provider]);
+        const factus=(await admin.query("SELECT provider_id FROM integrations.provider_registry WHERE provider_code='FACTUS_PAY'")).rows[0]!.provider_id;
         await admin.query(`INSERT INTO integrations.provider_adapter_versions(provider_adapter_version_id,provider_id,adapter_code,adapter_version,contract_version,implementation_status,verification_status,created_at)
-          VALUES($1,$2,$3,'1',1,'IMPLEMENTED','MOCK_TESTED',now())`,[adapter,provider,code]);
+          VALUES($1,$2,$3,'1',1,'IMPLEMENTED','MOCK_TESTED',now())`,[adapter,factus,code]);
         await admin.query(`INSERT INTO integrations.external_integrations(id,tenant_id,company_id,provider_id,provider_code_snapshot,provider_adapter_version_id,environment,status,configuration_version,created_at,updated_at)
-          VALUES($1,$2,$3,$4,$5,$6,'TEST','CREATED',1,now(),now())`,[integration,tenant,buyerCompany,provider,code,adapter]);
+          VALUES($1,$2,$3,$4,'FACTUS_PAY',$5,'TEST','CREATED',1,now(),now())`,[integration,tenant,buyerCompany,factus,adapter]);
+        const binding=uuidV7();
+        await admin.query(`INSERT INTO integrations.integration_credential_bindings(id,tenant_id,company_id,integration_id,credential_reference,credential_kind,generation,status,created_at)
+          VALUES($1,$2,$3,$4,$5,'API_CREDENTIAL',1,'PENDING',clock_timestamp())`,[binding,tenant,buyerCompany,integration,"secret://isolated/"+integration]);
+        await admin.query(`UPDATE integrations.integration_credential_bindings SET status='ACTIVE',activated_at=clock_timestamp(),version=version+1 WHERE id=$1`,[binding]);
+        for(const state of ["CREDENTIALS_CONFIGURED","AUTHENTICATED","DISCOVERING","DISCOVERY_COMPLETE","READY_FOR_REVIEW","ACTIVE"])
+          await admin.query(`UPDATE integrations.external_integrations SET status=$2,updated_at=clock_timestamp(),version=version+1,
+            activated_at=CASE WHEN $2='ACTIVE' THEN clock_timestamp() ELSE NULL END WHERE id=$1`,[integration,state]);
         await admin.query(`INSERT INTO licensing.plans(id,code,name,billing_model,deployment_mode,currency_code,price_minor,status,created_at,updated_at)
           VALUES($1,$2,'Comercio Anual','ANNUAL','HYBRID','COP',6000000,'DRAFT',now(),now())`,[plan,code]);
         await admin.query(`INSERT INTO subscriptions.license_quotes(id,tenant_id,company_id,merchant_tenant_id,merchant_company_id,integration_id,provider_reference,plan_id,plan_version,currency_code,total_minor,currency_exponent,included_registers,additional_registers,pricing_snapshot,terms_snapshot,entitlements_snapshot,idempotency_key,request_checksum,quote_checksum,created_by_user_id,created_by_session_id,created_at,expires_at)
-          VALUES($1::uuid,$2,$3,$2,$3,$4,$5,$6,1,'COP',7000000,2,1,1,$7::jsonb,$8::jsonb,'[]',$1::text,$9,$9,$10,$11,now(),now()+interval '1 hour')`,
-          [quote,tenant,buyerCompany,integration,collection,plan,JSON.stringify(snapshot),JSON.stringify({policy_reference:"TEST_ONLY",service_until:dueAt}),checksum,actor.user_id,actor.session_id]);
+          VALUES($1::uuid,$2,$3,$2,$3,$4,$5,$6,1,'COP',7000000,2,1,1,$7::jsonb,$8::jsonb,'[{"capability_code":"CASH_REGISTER","enabled":true,"limit_type":"NOT_APPLICABLE","limit_value":null}]',$1::text,$9,$9,$10,$11,now(),now()+interval '1 hour')`,
+          [quote,tenant,buyerCompany,integration,collection,plan,JSON.stringify(snapshot),JSON.stringify({policy_reference:"TEST_ONLY",tax_policy_reference:"TEST_TAX",support_policy_reference:"TEST_SUPPORT",
+            service_from:new Date(Date.now()-86400000).toISOString(),service_until:dueAt,support_until:dueAt,expires_at:dueAt,
+            customer_verification_reference:"COMPANY:"+buyerCompany,tax_minor:0,tax_mode:"INCLUDED",currency_exponent:2}),checksum,actor.user_id,actor.session_id]);
         await admin.query(`INSERT INTO payments.payment_groups(id,tenant_id,company_id,branch_id,collection_subject_type,collection_subject_id,currency_code,expected_payable_amount,idempotency_key,request_checksum,correlation_id,created_at)
           VALUES($1::uuid,$2,$3,$4,'SUBSCRIPTION_QUOTE',$5,'COP',70000,$1::text,$6,$7,now())`,[group,tenant,buyerCompany,branch,quote,checksum,uuidV7()]);
         await admin.query(`INSERT INTO payments.payments(id,tenant_id,company_id,branch_id,payment_group_id,payment_method,expected_amount,currency_code,status,authority_type,operator_actor_type,idempotency_key,request_checksum,correlation_id,created_at,server_recorded_at)
@@ -199,7 +216,7 @@ describe.skipIf(!adminUrl || !runtimeUrl)("targeted offers with real HTTPS and W
         await admin.query("UPDATE payments.payments SET status='CONFIRMED',confirmed_amount=expected_amount,confirmed_at=now(),version=version+1 WHERE id=$1",[payment]);
         await admin.query(`INSERT INTO licensing.licenses(id,tenant_id,plan_id,deployment_mode,contract_status,not_before,expires_at,policy_version,commercial_reference,created_at,updated_at)
           VALUES($1,$2,$3,'HYBRID','ACTIVE',now(),$4,'TEST_ONLY',$5,now(),now())`,[license,tenant,plan,dueAt,"SUBSCRIPTION_PAYMENT:"+payment]);
-        return {dueAt};
+        return {dueAt,branch,integration,plan,license,selection:snapshot.selection,sessionId:actor.session_id as string};
       }
       async function campaign(audience:unknown, expectedCount:number) {
         const draft={audience,offer:draftOffer};
@@ -245,7 +262,7 @@ describe.skipIf(!adminUrl || !runtimeUrl)("targeted offers with real HTTPS and W
       for(const response of reservations){
         expect(response.status).toBe(200);
         expect(response.body).toEqual({status:"RESERVED",paymentStatus:"NOT_REQUESTED",
-          periodStart:firstPayment.dueAt,periodEnd:addLicenseCalendarMonths(firstPayment.dueAt,12),
+          licenseId:firstPayment.license,offerId:unreadId,periodStart:firstPayment.dueAt,periodEnd:addLicenseCalendarMonths(firstPayment.dueAt,12),
           eligibleUntilExclusive:draftOffer.expiresAt,regularMinor:7_000_000,discountMinor:900_000,totalMinor:6_100_000});
       }
       expect((await admin.query("SELECT count(*)::int AS n FROM subscriptions.subscription_renewal_reservations")).rows[0].n).toBe(1);
@@ -288,10 +305,78 @@ describe.skipIf(!adminUrl || !runtimeUrl)("targeted offers with real HTTPS and W
       for(const auth of [business,other,across])expect((await post(alertList,{},auth)).body.unreadCount).toBe(1);
       expect((await post(globals+"offer-campaigns/revoke",{id:all},global)).status).toBe(200);
       expect((await admin.query("SELECT count(*)::int AS n FROM subscriptions.commercial_offer_campaigns")).rows[0].n).toBe(4);
+      // Full renewal of a separate commerce. It never invokes a provider.
+      const paying=await seedRecurringLicense(otherCompany);
+      const receiver=await campaign({mode:"ONE",recipient:{tenantId:tenant,companyId:otherCompany}},1);
+      const buyerOffers=(await post(alertList,{},other)).body.offers as Array<{id:string;status:string}>;
+      const offerId=buyerOffers.find(o=>o.status==="ACTIVE")!.id;
+      expect((await post(accept,{id:offerId},other)).status).toBe(200);
+      expect((await post(reserve,{id:offerId},other)).status).toBe(200);
+      const signer=generateKeyPairSync("ed25519"),device=generateKeyPairSync("ed25519");
+      const keyId="RENEWAL_TEST",deviceId=uuidV7(),installation=uuidV7(),credential=uuidV7(),register=uuidV7();
+      const pem=(key:typeof signer.publicKey)=>Buffer.from(key.export({type:"spki",format:"pem"}));
+      const der=(key:typeof signer.publicKey)=>key.export({type:"spki",format:"der"});
+      await admin.query(`INSERT INTO licensing.trusted_signing_keys(key_id,key_purpose,environment,public_key,public_key_checksum,algorithm_id,key_status,valid_from,valid_until)
+        VALUES($1,'LICENSE','PREPRODUCTION',$2,$3,'Ed25519','ACTIVE',now()-interval '1 minute',now()+interval '1 day')`,[keyId,pem(signer.publicKey),sha(der(signer.publicKey))]);
+      const issuerId="RENEWAL_DEVICE_TRUST";
+      await admin.query(`INSERT INTO identity.device_registry(device_id,installation_id,tenant_id,company_id,device_key_id,device_public_key,device_public_key_algorithm,status,trust_key_id,trust_key_purpose,created_at,updated_at)
+        VALUES($1,$2,$3,$4,'DEV_RENEWAL',$5,'Ed25519','ACTIVE',$6,'DEVICE_TRUST',now(),now())`,[deviceId,installation,tenant,otherCompany,pem(device.publicKey),issuerId]);
+      await admin.query(`INSERT INTO identity.device_credentials(credential_id,device_id,installation_id,tenant_id,company_id,device_key_id,trust_key_id,key_purpose,status,generation,issued_at,expires_at,credential_checksum,issuer_signature,created_at)
+        VALUES($1,$2,$3,$4,$5,'DEV_RENEWAL',$6,'DEVICE_TRUST','ACTIVE',1,now()-interval '1 minute',now()+interval '1 day',$7,$8,now())`,
+        [credential,deviceId,installation,tenant,otherCompany,issuerId,sha(credential).toString("hex"),Buffer.alloc(64)]);
+      await admin.query(`INSERT INTO cash.cash_registers(id,tenant_id,company_id,branch_id,code,code_normalized,name,currency_code,status)
+        VALUES($1,$2,$3,$4,'CAJA-1','caja-1','Caja de prueba','COP','ACTIVE')`,[register,tenant,otherCompany,paying.branch]);
+      await admin.query(`INSERT INTO licensing.license_entitlements(id,license_id,capability_code,enabled,limit_type,source_plan_version,created_at)
+        VALUES($1,$2,'CASH_REGISTER',true,'NOT_APPLICABLE',1,now())`,[uuidV7(),paying.license]);
+      const grantLimits={reauthenticationMs:300000,lockTimeoutMs:3000,statementTimeoutMs:10000};
+      const authority=new LicenseCapacityAuthority(runtime,businessPolicy.license_policy,{keyId,privateKey:signer.privateKey,environment:"PREPRODUCTION"},grantLimits,true);
+      const allocation=await authority.allocate(paying.sessionId,{license_id:paying.license,credential_id:credential,
+        allocations:[{branch_id:paying.branch,register_id:register}],idempotency_key:uuidV7(),correlation_id:uuidV7()});
+      const signedDeviceRequest=()=>{
+        const body=JSON.stringify({activationId:allocation.activationId}),requestId=uuidV7(),correlationId=uuidV7();
+        return {body,requestId,correlationId,authorization:createDeviceRequestAuthorization({method:"POST",path:LICENSE_ACTIVATION_PATH,
+          body,requestId,correlationId,credentialId:credential},device.privateKey)};
+      };
+      const before=await authority.activate(signedDeviceRequest());
+      const quoteService=new SubscriptionQuoteContracts(runtime,[{policy_reference:"TEST_ONLY",tax_policy_reference:"TEST_TAX",
+        support_policy_reference:"TEST_SUPPORT"}],{tenant_id:tenant,company_id:otherCompany,branch_id:paying.branch,
+        integration_id:paying.integration},grantLimits,null,true);
+      const req={id:uuidV7(),tenant_id:tenant,company_id:otherCompany,plan_id:paying.plan,plan_version:1,selection:paying.selection,
+        idempotency_key:uuidV7(),correlation_id:uuidV7(),renewal:{offer_id:offerId,license_id:paying.license}};
+      const checkout=await quoteService.create(paying.sessionId,req);
+      expect(checkout).toMatchObject({totalMinor:6_100_000,paymentStatus:"PENDING",qr:null});
+      expect(await authority.activate(signedDeviceRequest())).toMatchObject({artifact:before.artifact});
+      const bank={payment_id:checkout.paymentId,bank_reference:"QA-RENEWAL-01",receiving_bank:"Banco de prueba",amount_minor:6_100_000,
+        deposit_at:new Date().toISOString(),exception_reason:"Prueba aislada sin fondos externos",operator_account_observation:"Movimiento semilla verificado en prueba",
+        bank_account_verified:true,customer_receipt_insufficient_acknowledged:true,correlation_id:uuidV7()};
+      await expect(quoteService.confirmBankManual(paying.sessionId,{...bank,amount_minor:7_000_000})).rejects.toThrow("AMOUNT_MISMATCH");
+      expect(await quoteService.confirmBankManual(paying.sessionId,bank)).toMatchObject({renewedLicenseId:paying.license,status:"CONFIRMED",idempotent:false});
+      expect(await quoteService.confirmBankManual(paying.sessionId,bank)).toMatchObject({renewedLicenseId:paying.license,idempotent:true});
+      expect((await post(alertList,{},other)).body).toMatchObject({offers:expect.arrayContaining([
+        expect.objectContaining({id:offerId,renewalAppliedAt:expect.any(String)})])});
+      expect((await post(reserve,{id:offerId},other)).status).toBe(409);
+      const renewed=await authority.activate(signedDeviceRequest());
+      expect(renewed.artifact?.claims).toMatchObject({license_id:paying.license,not_before:paying.dueAt,
+        expires_at:new Date(Date.parse(addLicenseCalendarMonths(paying.dueAt,12))+3*86400000).toISOString()});
+      expect(renewed.artifact?.claims.cash_register_capacity).toEqual(before.artifact?.claims.cash_register_capacity);
+      expect(verify(null,Buffer.from(canonicalSessionTrustJson(renewed.artifact?.claims)),signer.publicKey,Buffer.from(renewed.artifact!.signature,"base64url"))).toBe(true);
+      expect(await authority.activate(signedDeviceRequest())).toMatchObject({artifact:renewed.artifact});
+      const proofDir=mkdtempSync(join(tmpdir(),"pos-central-capacity-"));
+      try {
+        const file=join(proofDir,"provision.json");
+        writeFileSync(file,JSON.stringify({profile:"CAMACHO_LICENSE_CAPACITY_PROVISION_V2",keys:[before.key],artifact:before.artifact}));
+        writeFileSync(file+".renewal",JSON.stringify(renewed.artifact));
+        const checked=execFileSync(process.execPath,["--import","tsx","tests/helpers/central-license-capacity-probe.ts",proofDir],
+          {cwd:resolve("../pos-local-service"),encoding:"utf8",windowsHide:true});
+        expect(JSON.parse(checked)).toEqual({oldWasUsed:true,continuity:true,sameLicense:true,signedVersion:renewed.artifact!.claims.license_version});
+      }finally{rmSync(proofDir,{recursive:true,force:true});}
+      expect((await admin.query("SELECT count(*)::int n FROM subscriptions.subscription_renewal_settlements")).rows[0].n).toBe(1);
+      expect((await admin.query("SELECT count(*)::int n FROM licensing.licenses")).rows[0].n).toBe(3);
+      expect((await post(globals+"offer-campaigns/responses",{id:receiver},global)).body).toMatchObject({acceptedCount:1});
       expect((await post(businesses+"logout",{},business)).body).toEqual({closed:true});
       expect((await post(businesses+"targeted-offers/list",{},business)).status).toBe(401);
-      expect((await admin.query("SELECT count(*)::int AS n FROM payments.payments")).rows[0].n).toBe(2);
-      expect((await admin.query("SELECT count(*)::int AS n FROM subscriptions.license_quotes")).rows[0].n).toBe(2);
+      expect((await admin.query("SELECT count(*)::int AS n FROM payments.payments")).rows[0].n).toBe(4);
+      expect((await admin.query("SELECT count(*)::int AS n FROM subscriptions.license_quotes")).rows[0].n).toBe(4);
     } finally {
       if(server.listening){server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));}
       await Promise.all([admin.end(),runtime.end()]);

@@ -199,3 +199,30 @@ confirmar la versión futura. El punto de lectura es compartido, pero no se
 probó la entrega automática en una instalación Windows enrolada. Central
 todavía no emite ese sucesor a partir de un pago de renovación conciliado:
 ningún cobro de renovación se habilita con este cambio.
+
+### Renovación por transferencia verificada (049)
+
+Modo piloto, únicamente PREPRODUCTION: `CENTRAL_RENEWAL_COLLECTION_ENABLED=1`,
+048 habilitada y la migración `049_subscription_renewal_collection` registrada
+con `CENTRAL_RENEWAL_COLLECTION_MIGRATION_SHA256`. El CLI usa
+`--subscription-renewal-collection`. El superadministrador usa la reserva para
+preparar una cotización manual de la renovación. Por diseño no abre un QR ni
+hace llamadas a FACTUS para este flujo. El total se toma de la reserva; el
+operador verifica la transferencia en la cuenta receptora con MFA. Un
+comprobante presentado por el cliente no confirma nada.
+
+Central confirma el pago y amplía la misma licencia en una transacción. No
+crea un alta, rechaza otro importe y evita reaplicar el mismo abono a una
+renovación. Los estados de cuenta y los permisos no se simulan en producción.
+El panel del comercio muestra «Descuento aplicado» solo después del asiento
+confirmado. Con la posesión real de la credencial de dispositivo, Central
+entrega una versión firmada sucesora para la activación existente, conservando
+las cajas y derechos anteriores. El Servicio Local puede pasar al sucesor
+preparado aunque se reinicie sin conexión en el corte.
+
+La prueba aislada une la sesión GLOBAL y BUSINESS, PostgreSQL, evidencia de
+consignación de prueba, una firma Ed25519 del emisor y la autorización de Caja
+en SQLite. No implica que el banco haya recibido dinero. Quedan fuera la
+pasarela automática, la entrega automática en Windows instalable, la
+conciliación de recaudos tardíos o una cotización de renovación vencida, el
+portal de referidos y el paso de piloto a producción.

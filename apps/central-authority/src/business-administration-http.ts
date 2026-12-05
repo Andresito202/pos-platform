@@ -36,6 +36,7 @@ export function createBusinessAdministrationHandler(
   offerCampaignsEnabled = false,
   offerAcceptancesEnabled = false,
   renewalReservationsEnabled = false,
+  renewalCollectionEnabled = false,
 ) {
   if ((turnstileSecret === null) !== (turnstileSiteKey === null)) {
     throw Error("BUSINESS_TURNSTILE_PAIR_REQUIRED");
@@ -145,8 +146,8 @@ export function createBusinessAdministrationHandler(
             const value=path==="offer-alerts/renewal-preview"
               ? await previewOfferRenewal(c,session,body,policy.license_policy.accepted_contract_policy_references)
               : path==="offer-alerts/renewal-reserve"
-              ? await reserveOfferRenewal(c,session,body,policy.license_policy.accepted_contract_policy_references)
-              : await businessOfferAlerts(c,session,path==="offer-alerts/ack"?"ack":path==="offer-alerts/accept"?"accept":"list",body,offerAcceptancesEnabled);
+              ? await reserveOfferRenewal(c,session,body,policy.license_policy.accepted_contract_policy_references,renewalCollectionEnabled)
+              : await businessOfferAlerts(c,session,path==="offer-alerts/ack"?"ack":path==="offer-alerts/accept"?"accept":"list",body,offerAcceptancesEnabled,renewalCollectionEnabled);
             if((await authority.require(c,browserRequest))?.sessionId!==session.sessionId)
               throw new BusinessRejection(401,"BUSINESS_SESSION_REQUIRED");
             return value;

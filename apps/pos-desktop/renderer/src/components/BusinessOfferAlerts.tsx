@@ -44,8 +44,9 @@ export function BusinessOfferAlerts({client}:{client:Pick<BusinessClient,"offerA
       {value?.offers.length===0&&<p>No hay ofertas vigentes para tus comercios autorizados.</p>}
       {!!value?.offers.length&&<ul>{value.offers.map(offer=><li className="pos-admin-surface" key={offer.id}>
         {offer.unread&&<strong>Nueva</strong>}<TargetedOfferDisplay offer={offer}/>
-        {offer.acceptedAt&&<p><strong>Aceptada</strong> · {acceptedDate.format(new Date(offer.acceptedAt))} (Colombia). No aplicada a un cobro.</p>}
-        {offer.acceptedAt&&offer.status==="ACTIVE"&&offer.kind==="EARLY_PAYMENT"&&<OfferRenewalEstimate client={client} id={offer.id}/>}
+        {offer.renewalAppliedAt&&<p><strong>Descuento aplicado</strong> · Pago verificado el {acceptedDate.format(new Date(offer.renewalAppliedAt))} (Colombia).</p>}
+        {!offer.renewalAppliedAt&&offer.acceptedAt&&<p><strong>Aceptada</strong> · {acceptedDate.format(new Date(offer.acceptedAt))} (Colombia). No aplicada a un cobro.</p>}
+        {!offer.renewalAppliedAt&&offer.acceptedAt&&offer.status==="ACTIVE"&&offer.kind==="EARLY_PAYMENT"&&<OfferRenewalEstimate client={client} id={offer.id}/>}
         {offer.canAccept&&(accepting===offer.id?<div className="pos-admin-audit-actions">
           <p>Al obtenerla registras tu aceptación. No se realizará un cobro.</p>
           <button type="button" disabled={busy} onClick={()=>void load(offer.id,true)}>Confirmar aceptación</button>

@@ -31,7 +31,7 @@ export const OfferCampaignReceiptSchema = z.object({
 export const OfferCampaignHistorySchema = z.object({ campaigns:z.array(OfferCampaignReceiptSchema).max(30) }).strict();
 export const OfferAlertAcknowledgeSchema = z.object({ id:campaignId }).strict();
 export const OfferAlertsSchema = z.object({
-  offers:z.array(TargetedOfferRowSchema.extend({ unread:z.boolean(), canAccept:z.boolean().optional(), acceptedAt:z.string().datetime().nullable().optional() })).max(50),
+  offers:z.array(TargetedOfferRowSchema.extend({ unread:z.boolean(), canAccept:z.boolean().optional(), acceptedAt:z.string().datetime().nullable().optional(), renewalAppliedAt:z.string().datetime().nullable().optional() })).max(50),
   unreadCount:z.number().int().nonnegative(),
 }).strict();
 export type OfferCampaignDraft = z.infer<typeof OfferCampaignDraftSchema>;
@@ -54,6 +54,8 @@ export type OfferRenewalPreview = z.infer<typeof OfferRenewalPreviewSchema>;
 
 export const OfferRenewalReservationSchema = z.object({
   status:z.literal("RESERVED"),
+  licenseId:UuidSchema,
+  offerId:campaignId,
   periodStart:z.string().datetime(),
   periodEnd:z.string().datetime(),
   eligibleUntilExclusive:z.string().datetime(),

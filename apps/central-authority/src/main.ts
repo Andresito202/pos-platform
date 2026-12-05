@@ -214,6 +214,14 @@ if (renewalReservationsEnabled) {
     throw Error("RENEWAL_RESERVATIONS_REGISTERED_SCHEMA_REQUIRED");
   }
 }
+const renewalCollectionEnabled = deployment?.environment === "PREPRODUCTION" && process.env.CENTRAL_RENEWAL_COLLECTION_ENABLED === "1";
+if (renewalCollectionEnabled) {
+  const checksum=process.env.CENTRAL_RENEWAL_COLLECTION_MIGRATION_SHA256??"";
+  if(!renewalReservationsEnabled||!globalProvision||!/^[a-f0-9]{64}$/.test(checksum))throw Error("RENEWAL_COLLECTION_PREPRODUCTION_REQUIRED");
+  const row=await pool.query(`SELECT 1 FROM platform.target_migration_executions
+    WHERE migration_id='049_subscription_renewal_collection' AND status='APPLIED' AND encode(checksum,'hex')=$1`,[checksum]);
+  if(row.rowCount!==1)throw Error("RENEWAL_COLLECTION_REGISTERED_SCHEMA_REQUIRED");
+}
 const globalHandler = await (async () => {
   if (!globalProvision || !deployment) return undefined;
   const environment = deployment.environment;
@@ -223,7 +231,7 @@ const globalHandler = await (async () => {
     await verifyCentralRuntimeDatabase(pool);
     const licenseRuntime = await prepareLicenseCapacityRuntime({
       pool, provisionFile: required("CENTRAL_LICENSE_ACTIVATION_PROVISION_FILE"),
-      origin: deployment.origin, environment,
+      origin: deployment.origin, environment, renewalCollectionEnabled,
     });
     return {
       portal: await prepareGlobalAdministrationRuntime({
@@ -232,6 +240,7 @@ const globalHandler = await (async () => {
         targetedOffersEnabled,
         offerCampaignsEnabled,
         offerAcceptancesEnabled,
+        renewalCollectionEnabled,
         subscriptionFulfillment: subscriptionFulfillmentRuntime?.fulfillment ?? null,
         factusPay: subscriptionFactusPayGateway,
       }),
@@ -325,7 +334,7 @@ const businessHandler = await (async () => {
   if (!deployment || deployment.environment === "LOCAL") throw Error("BUSINESS_REAL_DEPLOYMENT_REQUIRED");
   verifyCentralTlsIdentity(deployment, tlsCert, createPrivateKey(tlsKey));
   try { return await prepareBusinessAdministrationRuntime(pool, businessProvision, deployment.origin,
-    deployment.environment === "PREPRODUCTION" && process.env.CENTRAL_COMMERCIAL_PROVISIONING_RECOVERY_ENABLED === "1", targetedOffersEnabled, offerCampaignsEnabled, offerAcceptancesEnabled, renewalReservationsEnabled); }
+    deployment.environment === "PREPRODUCTION" && process.env.CENTRAL_COMMERCIAL_PROVISIONING_RECOVERY_ENABLED === "1", targetedOffersEnabled, offerCampaignsEnabled, offerAcceptancesEnabled, renewalReservationsEnabled, renewalCollectionEnabled); }
   catch (error) { await pool.end(); throw error; }
 })();
 

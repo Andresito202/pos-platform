@@ -45,7 +45,12 @@ export function OfferRenewalEstimate({client,id}:{client:Pick<BusinessClient,"pr
         <p>Estimación con la tarifa y configuración anteriores. No es un cobro ni un descuento aplicado.</p>
         {client.hasRenewalReservations&&reserved===null&&<button type="button" disabled={busy} onClick={()=>void reserve()}>Reservar descuento para este periodo</button>}
         {reservationError&&<p role="alert">No se confirmó la reserva. La oferta puede haber vencido o el periodo ya puede tener otra oferta.</p>}
-        {reserved&&<p role="status"><strong>Descuento reservado, sin cobro.</strong> Periodo del {localDate.format(new Date(reserved.periodStart))} al {localDate.format(new Date(reserved.periodEnd))}. Total reservado: {money(reserved.totalMinor)}.</p>}
+        {reserved&&<>
+          <p role="status"><strong>Descuento reservado, sin cobro.</strong> Periodo del {localDate.format(new Date(reserved.periodStart))} al {localDate.format(new Date(reserved.periodEnd))}. Total reservado: {money(reserved.totalMinor)}.</p>
+          <details><summary>Referencias para tramitar la renovación</summary>
+            <p>Oferta: {reserved.offerId}</p><p>Licencia: {reserved.licenseId}</p>
+          </details>
+        </>}
       </section>}
     </div>
   </div>;

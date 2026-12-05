@@ -7,6 +7,7 @@ export const SubscriptionQuoteRequestSchema=z.strictObject({
   id:UuidV7Schema,tenant_id:UuidSchema,company_id:UuidSchema,plan_id:UuidV7Schema,
   plan_version:z.number().int().positive().max(Number.MAX_SAFE_INTEGER),selection:LicenseOfferSelectionSchema,
   idempotency_key:z.string().min(1).max(128),correlation_id:UuidV7Schema,
+  renewal:z.strictObject({offer_id:UuidV7Schema,license_id:UuidV7Schema}).optional(),
 });
 /** Internal Tax/contract-policy output, never accepted from an HTTP request.
  * Amounts and time windows are explicit. No default VAT, term or currency scale. */

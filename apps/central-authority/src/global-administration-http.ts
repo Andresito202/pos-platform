@@ -36,7 +36,7 @@ export interface GlobalAdministrationHttpLimits{
  * GLOBAL cookies cannot authorize BUSINESS, and request IDs never authenticate. */
 export function createGlobalAdministrationHandler(input:{pool:Pool;policy:GlobalAdministrationPolicy;limits:GlobalAdministrationHttpLimits;
   fulfillmentPolicies?:readonly FulfillmentPolicyReferences[];subscriptionCollection?:SubscriptionCollectionBinding;
-  factusPay?:SubscriptionFactusPayGateway|null;licenseAuthority?:LicenseCapacityAuthority;targetedOffersEnabled?:boolean;offerCampaignsEnabled?:boolean;offerAcceptancesEnabled?:boolean;
+  factusPay?:SubscriptionFactusPayGateway|null;licenseAuthority?:LicenseCapacityAuthority;targetedOffersEnabled?:boolean;offerCampaignsEnabled?:boolean;offerAcceptancesEnabled?:boolean;renewalCollectionEnabled?:boolean;
   subscriptionFulfillment?:SubscriptionLicenseFulfillment|null;turnstileSecret?:string|null;turnstileSiteKey?:string|null}){
   const {policy,limits}=input;
   if(!Object.values(limits).every(n=>Number.isSafeInteger(n)&&n>0))throw Error("GLOBAL_HTTP_EXPLICIT_LIMITS_REQUIRED");
@@ -50,7 +50,7 @@ export function createGlobalAdministrationHandler(input:{pool:Pool;policy:Global
     lockTimeoutMs:policy.lockTimeoutMs,statementTimeoutMs:policy.statementTimeoutMs};
   // HTTP GLOBAL path stays session-bound; autonomous SERVICE issue is the fulfillment worker.
   const licenses=new SubscriptionLicenseContracts(input.pool,input.fulfillmentPolicies??null,licenseLimits,null);
-  const quotes=new SubscriptionQuoteContracts(input.pool,input.fulfillmentPolicies??null,input.subscriptionCollection??null,licenseLimits,input.factusPay??null);
+  const quotes=new SubscriptionQuoteContracts(input.pool,input.fulfillmentPolicies??null,input.subscriptionCollection??null,licenseLimits,input.factusPay??null,input.renewalCollectionEnabled===true);
   const fulfillment=input.subscriptionFulfillment??null;
   const targetedOffers=input.targetedOffersEnabled?new GlobalTargetedOffers(input.pool,policy):null;
   const campaigns=input.offerCampaignsEnabled?new GlobalOfferCampaigns(input.pool,policy,input.offerAcceptancesEnabled===true):null;
@@ -228,7 +228,8 @@ export function createGlobalAdministrationHandler(input:{pool:Pool;policy:Global
         sendCommercialJson(res,200,{authenticated:true,scope:"GLOBAL",permissions:[CanonicalPermission.LICENSE_PLAN_MANAGE],
           ...(publishTargetedOffers && targetedOffers ? {targetedOffers:true} : {}),
           ...(publishTargetedOffers && campaigns ? {offerCampaigns:true} : {}),
-          ...(publishTargetedOffers && campaigns && input.offerAcceptancesEnabled ? {offerAcceptances:true} : {})});return;}
+          ...(publishTargetedOffers && campaigns && input.offerAcceptancesEnabled ? {offerAcceptances:true} : {}),
+          ...(input.renewalCollectionEnabled ? {renewalCollection:true} : {})});return;}
       if(path==="/v1/platform/license-offers/list"&&exact(b,[])){sendCommercialJson(res,200,{offers:await offers.published()});return;}
       if(path==="/v1/platform/license-offers/catalog"&&exact(b,[])){sendCommercialJson(res,200,{offers:await offers.administrativeCatalog(session)});return;}
       if(path==="/v1/platform/license-offers/save"&&exact(b,["offer","expectedVersion","correlationId"])){
@@ -293,6 +294,10 @@ export function createGlobalAdministrationHandler(input:{pool:Pool;policy:Global
       }
       if(path==="/v1/platform/subscription-quotes/confirm-bank-manual"){
         const confirmed=await quotes.confirmBankManual(session,b);
+        if(confirmed.renewedLicenseId){
+          sendCommercialJson(res,200,{...confirmed,licenseId:confirmed.renewedLicenseId,contractStatus:"ACTIVE",
+            activationStatus:"RENEWAL_READY_TO_DOWNLOAD",licenseIdempotent:confirmed.idempotent});return;
+        }
         const correlationId=typeof b.correlation_id==="string"?b.correlation_id:uuidV7();
         if(fulfillment){
           await fulfillment.enqueueConfirmedPayment({

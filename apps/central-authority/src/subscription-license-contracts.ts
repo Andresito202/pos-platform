@@ -117,6 +117,8 @@ export class SubscriptionLicenseContracts{
       ||(q.evidence_snapshot as {providerReference?:unknown}|undefined)?.providerReference!==q.provider_reference||
       !authoritative)
       throw Error("LICENSING_CONFIRMED_QUOTE_PAYMENT_REQUIRED");
+    if(q.pricing_snapshot&&typeof q.pricing_snapshot==="object"&&"renewal" in q.pricing_snapshot)
+      throw Error("SUBSCRIPTION_RENEWAL_CANNOT_ISSUE_NEW_LICENSE");
     const terms=SubscriptionQuoteTermsSchema.parse(q.terms_snapshot);
     if(!this.approvedPolicies!.some(p=>p.policy_reference===terms.policy_reference&&p.tax_policy_reference===terms.tax_policy_reference&&p.support_policy_reference===terms.support_policy_reference))
       throw Error("LICENSING_FULFILLMENT_POLICY_REQUIRED");

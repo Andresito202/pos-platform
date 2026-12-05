@@ -26,10 +26,12 @@ export class LicenseCapacityAuthority{
   private readonly policy:LicenseActivationPolicy;
   private readonly possession:ActivationPossession;
   constructor(private readonly pool:Pool,policy:unknown,private readonly signer:{keyId:string;privateKey:KeyObject;environment:"PREPRODUCTION"|"PRODUCTION"},
-    private readonly limits:{reauthenticationMs:number;lockTimeoutMs:number;statementTimeoutMs:number}){
+    private readonly limits:{reauthenticationMs:number;lockTimeoutMs:number;statementTimeoutMs:number},
+    private readonly renewalCollectionEnabled=false){
     this.policy=LicenseActivationPolicySchema.parse(policy);
     if(signer.privateKey.type!=="private"||signer.privateKey.asymmetricKeyType!=="ed25519"||!signer.keyId||
       !Object.values(limits).every(n=>Number.isSafeInteger(n)&&n>0)||limits.statementTimeoutMs<=limits.lockTimeoutMs)throw Error("LICENSE_ACTIVATION_EXPLICIT_POLICY_REQUIRED");
+    if(renewalCollectionEnabled&&signer.environment!=="PREPRODUCTION")throw Error("LICENSE_RENEWAL_PREPRODUCTION_REQUIRED");
     this.possession=new ActivationPossession(pool);
   }
   private async transaction<T>(work:(c:PoolClient)=>Promise<T>){
@@ -147,6 +149,43 @@ export class LicenseCapacityAuthority{
       return {activationId,status:"PENDING",idempotent:false};
     });
   }
+  private async renewedArtifact(c:PoolClient,a:Record<string,any>,source:Record<string,any>):Promise<SignedLicenseCapacity|null>{
+    if(!this.renewalCollectionEnabled||source.commercialOrder||source.deployment_mode!=="HYBRID")return null;
+    await c.query("SELECT set_config('app.targeted_offer_campaign','GLOBAL',true)");
+    try{
+      const paid=(await c.query(`SELECT rc.quote_id,r.period_start,r.period_end
+        FROM subscriptions.subscription_renewal_collections rc
+        JOIN subscriptions.subscription_renewal_settlements st ON st.quote_id=rc.quote_id
+        JOIN subscriptions.subscription_renewal_reservations r ON (r.tenant_id,r.license_id,r.period_start,r.offer_id)=(rc.tenant_id,rc.license_id,rc.period_start,rc.offer_id)
+        WHERE rc.license_id=$1 AND rc.tenant_id=$2 AND rc.company_id=$3 AND r.period_end=$4`,
+        [a.license_id,a.tenant_id,a.company_id,source.expires_at])).rows[0];
+      if(!paid)return null;
+      await requireActiveBoundRegisters(c,{tenantId:a.tenant_id,companyId:a.company_id,licenseId:a.license_id},a.request_payload.allocations);
+      const old=(await c.query(`SELECT canonical_payload,signature FROM licensing.license_capacity_successors
+        WHERE activation_id=$1 AND renewal_quote_id=$2`,[a.id,paid.quote_id])).rows[0];
+      if(old)return {claims:LicenseCapacityClaimsSchema.parse(old.canonical_payload),signature:old.signature.toString("base64url")};
+      const prior=(await c.query(`SELECT canonical_payload FROM licensing.license_capacity_successors
+        WHERE activation_id=$1 ORDER BY license_version DESC LIMIT 1`,[a.id])).rows[0]?.canonical_payload??a.canonical_payload;
+      const previous=LicenseCapacityClaimsSchema.parse(prior);
+      const effective=(source.effectiveExpiry as string);
+      if(!previous.expires_at||effective<=previous.expires_at||
+        (paid.period_start as Date).getTime()>Date.parse(previous.expires_at))throw Error("LICENSE_RENEWAL_CONTINUITY_REJECTED");
+      const version=Number(source.current_version)+1;if(!Number.isSafeInteger(version))throw Error("LICENSE_VERSION_EXHAUSTED");
+      const at=(source.server_now as Date).toISOString();
+      const claims=LicenseCapacityClaimsSchema.parse({...previous,issued_at:at,
+        not_before:new Date(Math.max((paid.period_start as Date).getTime(),(source.server_now as Date).getTime())).toISOString(),
+        expires_at:effective,license_version:version});
+      // If the device only asks after the old permit expired, issue normally;
+      // a future permit, by contrast, always overlaps the preceding one.
+      const signature=sign(null,bytes(claims),this.signer.privateKey);
+      await c.query(`INSERT INTO licensing.license_capacity_successors
+        (activation_id,license_id,renewal_quote_id,license_version,canonical_payload,payload_checksum,signature)
+        VALUES($1,$2,$3,$4,$5::jsonb,$6,$7)`,[a.id,a.license_id,paid.quote_id,version,bytes(claims).toString(),checksum(claims),signature]);
+      await c.query("UPDATE licensing.licenses SET current_version=$2,version=version+1,updated_at=clock_timestamp() WHERE id=$1",[a.license_id,version]);
+      return {claims,signature:signature.toString("base64url")};
+    }finally{await c.query("SELECT set_config('app.targeted_offer_campaign','',true)");}
+  }
+
   async activate(input:DeviceProofRequest){
     if(typeof input.body!=="string"||Buffer.byteLength(input.body)>16384)throw Error("LICENSE_ACTIVATION_REQUEST_REJECTED");
     const r=JSON.parse(input.body) as Record<string,unknown>;
@@ -171,7 +210,10 @@ export class LicenseCapacityAuthority{
       if(!a||a.activation_status==='REVOKED'||a.signing_key_id!==this.signer.keyId||a.tenant_id!==binding.tenantId||a.company_id!==binding.companyId||
         a.device_id!==binding.deviceId||a.installation_id!==binding.installationId||!checksum(a.request_payload).equals(a.request_checksum)||
         canonicalSessionTrustJson(a.request_payload.policy)!==canonicalSessionTrustJson(this.policy))throw Error("LICENSE_ACTIVATION_BINDING_OR_POLICY_REJECTED");
-      if(a.activation_status==='ACTIVE')return {artifact:{claims:a.canonical_payload,signature:a.signature.toString("base64url")} as SignedLicenseCapacity,key,idempotent:true};
+      if(a.activation_status==='ACTIVE'){
+        const renewed=await this.renewedArtifact(c,a,source);
+        return {artifact:renewed??{claims:a.canonical_payload,signature:a.signature.toString("base64url")} as SignedLicenseCapacity,key,idempotent:true};
+      }
       // A reservation can outlive retirement for offline safety. It must not
       // authorize a new signature after the master was retired meanwhile.
       await requireActiveBoundRegisters(c,{tenantId:a.tenant_id,companyId:a.company_id,licenseId:a.license_id},a.request_payload.allocations);
@@ -217,12 +259,15 @@ export class LicenseCapacityAuthority{
       if (!activation || activation.activation_status !== "ACTIVE" ||
           activation.tenant_id !== binding.tenantId || activation.company_id !== binding.companyId ||
           activation.device_id !== binding.deviceId || activation.installation_id !== binding.installationId ||
-          activation.credential_id !== binding.credentialId || activation.signing_key_id !== this.signer.keyId ||
-          activation.payload_checksum?.toString("hex") !== request.payloadChecksum) {
+          activation.credential_id !== binding.credentialId || activation.signing_key_id !== this.signer.keyId) {
         throw Error("LICENSE_LOCAL_ACCEPTANCE_BINDING_REJECTED");
       }
 
-      const claims = LicenseCapacityClaimsSchema.parse(activation.canonical_payload);
+      const payload=activation.payload_checksum?.toString("hex")===request.payloadChecksum?activation.canonical_payload:
+        this.renewalCollectionEnabled?(await c.query(`SELECT canonical_payload FROM licensing.license_capacity_successors
+          WHERE activation_id=$1 AND encode(payload_checksum,'hex')=$2`,[request.activationId,request.payloadChecksum])).rows[0]?.canonical_payload:null;
+      if(!payload)throw Error("LICENSE_LOCAL_ACCEPTANCE_BINDING_REJECTED");
+      const claims = LicenseCapacityClaimsSchema.parse(payload);
       const now = (source.server_now as Date).getTime();
       if (now < Date.parse(claims.not_before) || (claims.expires_at !== null && now >= Date.parse(claims.expires_at))) {
         throw Error("LICENSE_LOCAL_ACCEPTANCE_ARTIFACT_NOT_CURRENT");

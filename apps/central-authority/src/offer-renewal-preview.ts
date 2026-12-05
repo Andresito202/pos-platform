@@ -85,9 +85,13 @@ async function resolveOfferRenewal(c:PoolClient, session:AuthenticatedBusinessSe
 }
 
 export async function reserveOfferRenewal(c:PoolClient,session:AuthenticatedBusinessSession,body:Record<string,unknown>,
-  policyReferences:readonly string[]) {
+  policyReferences:readonly string[],renewalCollectionEnabled=false) {
   const offer=await resolveOfferRenewal(c,session,body,policyReferences,true);
   if(!("licenseId" in offer)||offer.result.status!=="PREVIEW")throw new TargetedOfferRejection(409,"OFFER_RENEWAL_NOT_ELIGIBLE");
+  if(renewalCollectionEnabled&&(await c.query(`SELECT 1 FROM subscriptions.subscription_renewal_collections rc
+      JOIN subscriptions.subscription_renewal_settlements st ON st.quote_id=rc.quote_id
+      WHERE rc.tenant_id=$1 AND rc.company_id=$2 AND rc.offer_id=$3`,[session.tenantId,offer.companyId,offer.offerId])).rowCount)
+    throw new TargetedOfferRejection(409,"OFFER_ALREADY_APPLIED");
   const r=offer.result;
   const key=[session.tenantId,offer.licenseId,r.dueAt];
   // The trigger arbitrates competing live offers under a license-scoped lock.
@@ -106,7 +110,7 @@ export async function reserveOfferRenewal(c:PoolClient,session:AuthenticatedBusi
   if(!prior||prior.offer_id!==offer.offerId||prior.company_id!==offer.companyId)
     throw new TargetedOfferRejection(409,"OFFER_RENEWAL_PERIOD_RESERVED");
   const regularMinor=Number(prior.regular_minor),discountMinor=Number(prior.discount_minor);
-  return OfferRenewalReservationSchema.parse({status:"RESERVED",paymentStatus:"NOT_REQUESTED",periodStart:prior.period_start.toISOString(),
+  return OfferRenewalReservationSchema.parse({status:"RESERVED",paymentStatus:"NOT_REQUESTED",licenseId:offer.licenseId,offerId:offer.offerId,periodStart:prior.period_start.toISOString(),
     periodEnd:prior.period_end.toISOString(),eligibleUntilExclusive:prior.eligible_until.toISOString(),
     regularMinor,discountMinor,totalMinor:regularMinor-discountMinor});
 }

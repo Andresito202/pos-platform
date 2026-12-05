@@ -1,3 +1,4 @@
+import { loadRenewalForCollection, settleManualRenewal } from "./subscription-renewal-settlement.js";
 import {createHash} from "node:crypto";
 import {
   CentralAdministrationOperation,
@@ -117,6 +118,7 @@ export class SubscriptionQuoteContracts{
     private readonly collection:SubscriptionCollectionBinding|null,
     private readonly limits:{reauthenticationMs:number;lockTimeoutMs:number;statementTimeoutMs:number},
     private readonly factusPay:SubscriptionFactusPayGateway|null=null,
+    private readonly renewalCollectionEnabled=false,
   ){
     if(!Object.values(limits).every(n=>Number.isSafeInteger(n)&&n>0)||limits.statementTimeoutMs<=limits.lockTimeoutMs){
       throw Error("SUBSCRIPTION_QUOTE_EXPLICIT_LIMITS_REQUIRED");
@@ -126,6 +128,7 @@ export class SubscriptionQuoteContracts{
   async create(sessionId:string,raw:unknown){
     const request=SubscriptionQuoteRequestSchema.parse(raw);
     UuidSchema.parse(sessionId);
+    if(request.renewal&&!this.renewalCollectionEnabled)throw Error("SUBSCRIPTION_RENEWAL_COLLECTION_NOT_PROVISIONED");
     if(!this.approvedPolicies?.length)throw Error("LICENSING_FULFILLMENT_POLICY_REQUIRED");
     if(!this.collection)throw Error("SUBSCRIPTION_COLLECTION_NOT_PROVISIONED");
     const collection=this.collection;
@@ -162,8 +165,7 @@ export class SubscriptionQuoteContracts{
          FROM subscriptions.license_quotes q
          JOIN payments.payment_groups g ON g.collection_subject_id=q.id AND g.collection_subject_type='SUBSCRIPTION_QUOTE'
          JOIN payments.payments p ON p.payment_group_id=g.id AND p.tenant_id=g.tenant_id
-         WHERE q.tenant_id=$1 AND q.company_id=$2 AND q.idempotency_key=$3
-         FOR SHARE OF q`,
+         WHERE q.tenant_id=$1 AND q.company_id=$2 AND q.idempotency_key=$3`,
         [request.tenant_id,request.company_id,request.idempotency_key],
       )).rows[0] as {
         id:string;request_checksum:string;quote_checksum:string;total_minor:string|number;
@@ -174,6 +176,7 @@ export class SubscriptionQuoteContracts{
       const requestChecksum=sha256(canonicalSessionTrustJson({
         id:request.id,tenant_id:request.tenant_id,company_id:request.company_id,
         plan_id:request.plan_id,plan_version:request.plan_version,selection:request.selection,
+        ...(request.renewal?{renewal:request.renewal}:{}),
       }));
 
       if(prior){
@@ -183,7 +186,7 @@ export class SubscriptionQuoteContracts{
         // FACTUS collection for the same immutable quote.
         let qr:string|null=null;
         let providerOpenStatus:"IDEMPOTENT_EXISTING"|"OPENED"|"PROVIDER_UNAVAILABLE"="IDEMPOTENT_EXISTING";
-        if(this.factusPay!==null){
+        if(this.factusPay!==null&&!request.renewal){
           try{
             const amountScale6=subscriptionAmountToScale6(Number(prior.total_minor),Number(prior.currency_exponent));
             const remainingSeconds=Math.max(60,Math.floor((prior.expires_at.getTime()-Date.now())/1000));
@@ -218,12 +221,14 @@ export class SubscriptionQuoteContracts{
         };
       }
 
+      await c.query("SELECT set_config('app.tenant_id',$1,true)",[request.tenant_id]);
       if((await c.query(
         `SELECT 1 FROM organization.companies co JOIN tenancy.tenants t ON t.id=co.tenant_id
          WHERE co.id=$1 AND co.tenant_id=$2 AND co.status='ACTIVE' AND t.status='ACTIVE' FOR SHARE OF co,t`,
         [request.company_id,request.tenant_id],
       )).rowCount!==1)throw Error("SUBSCRIPTION_ACTIVE_BUYER_REQUIRED");
 
+      await c.query("SELECT set_config('app.tenant_id',$1,true)",[collection.tenant_id]);
       if((await c.query(
         `SELECT 1 FROM integrations.external_integrations i
          WHERE i.id=$1 AND i.tenant_id=$2 AND i.company_id=$3 AND i.provider_code_snapshot='FACTUS_PAY'
@@ -237,36 +242,30 @@ export class SubscriptionQuoteContracts{
         [collection.branch_id,collection.tenant_id,collection.company_id],
       )).rowCount!==1)throw Error("SUBSCRIPTION_COLLECTION_BRANCH_REQUIRED");
 
-      const published=await readPublishedLicenseOffer(c,request.plan_id,request.plan_version);
-      const preview=previewLicenseOffer(published.offer,request.selection,request.plan_version);
-      if(preview.currency_code!=="COP")throw Error("SUBSCRIPTION_QUOTE_CURRENCY_REJECTED");
+      const renewal=await loadRenewalForCollection(c,request);
       const now=new Date();
-      const terms=buildTerms({
-        offer:preview,
-        planPolicy:published.offer.policy_reference,
-        policies:this.approvedPolicies,
-        selectionSupport:request.selection.support,
-        companyId:request.company_id,
-        now,
-      });
-      if(preview.subtotal_minor<=0)throw Error("SUBSCRIPTION_QUOTE_AMOUNT_INVALID");
+      const published=renewal?null:await readPublishedLicenseOffer(c,request.plan_id,request.plan_version);
+      const preview=published?previewLicenseOffer(published.offer,request.selection,request.plan_version):null;
+      if(preview&&preview.currency_code!=="COP")throw Error("SUBSCRIPTION_QUOTE_CURRENCY_REJECTED");
+      const expired=new Date(Math.min(now.getTime()+72*3600000,renewal?.eligible_until.getTime()??Infinity)).toISOString();
+      const originalTerms=renewal?SubscriptionQuoteTermsSchema.parse(renewal.terms_snapshot):null;
+      if(originalTerms&&!this.approvedPolicies.some(p=>p.policy_reference===originalTerms.policy_reference&&
+        p.tax_policy_reference===originalTerms.tax_policy_reference&&p.support_policy_reference===originalTerms.support_policy_reference))
+        throw Error("LICENSING_FULFILLMENT_POLICY_REQUIRED");
+      const terms=renewal&&originalTerms?SubscriptionQuoteTermsSchema.parse({...originalTerms,service_from:renewal.period_start.toISOString(),
+        service_until:renewal.period_end.toISOString(),support_until:request.selection.support?renewal.period_end.toISOString():null,expires_at:expired})
+        :buildTerms({offer:preview!,planPolicy:published!.offer.policy_reference,policies:this.approvedPolicies,
+          selectionSupport:request.selection.support,companyId:request.company_id,now});
+      const totalMinor=renewal?Number(renewal.regular_minor)-Number(renewal.discount_minor):preview!.subtotal_minor;
+      if(!Number.isSafeInteger(totalMinor)||totalMinor<=0)throw Error("SUBSCRIPTION_QUOTE_AMOUNT_INVALID");
 
-      const entitlements=published.features.map((feature:{
+      const entitlements=renewal?renewal.entitlements_snapshot:published!.features.map((feature:{
         capability_code:string;enabled:boolean;limit_type:string;limit_value:string|null;
-      })=>({
-        capability_code:feature.capability_code,
-        enabled:feature.enabled===true,
-        limit_type:feature.limit_type,
-        limit_value:feature.limit_value,
-      }));
-      if(entitlements.length===0)throw Error("SUBSCRIPTION_QUOTE_FEATURES_REQUIRED");
-
-      const pricingSnapshot={
-        offer:published.offer,
-        pricing:preview,
-        selection:request.selection,
-        deployment_mode:published.offer.deployment_mode,
-      };
+      })=>({capability_code:feature.capability_code,enabled:feature.enabled===true,limit_type:feature.limit_type,limit_value:feature.limit_value}));
+      if(!Array.isArray(entitlements)||entitlements.length===0)throw Error("SUBSCRIPTION_QUOTE_FEATURES_REQUIRED");
+      const pricingSnapshot=renewal?{...renewal.pricing_snapshot,renewal:{
+        licenseId:renewal.licenseId,offerId:renewal.offerId,regularMinor:Number(renewal.regular_minor),discountMinor:Number(renewal.discount_minor),
+      }}:{offer:published!.offer,pricing:preview,selection:request.selection,deployment_mode:published!.offer.deployment_mode};
       const providerReference=uuidV7();
       const quoteChecksum=sha256(canonicalSessionTrustJson({
         id:request.id,
@@ -278,8 +277,8 @@ export class SubscriptionQuoteContracts{
         provider_reference:providerReference,
         plan_id:request.plan_id,
         plan_version:request.plan_version,
-        currency_code:preview.currency_code,
-        total_minor:preview.subtotal_minor,
+        currency_code:"COP",
+        total_minor:totalMinor,
         currency_exponent:terms.currency_exponent,
         included_registers:1,
         additional_registers:request.selection.additional_registers,
@@ -300,13 +299,17 @@ export class SubscriptionQuoteContracts{
         $20,$21,clock_timestamp(),$22::timestamptz
       )`,[
         request.id,request.tenant_id,request.company_id,collection.tenant_id,collection.company_id,
-        collection.integration_id,providerReference,request.plan_id,request.plan_version,preview.currency_code,
-        preview.subtotal_minor,terms.currency_exponent,request.selection.additional_registers,
+        collection.integration_id,providerReference,request.plan_id,request.plan_version,"COP",
+        totalMinor,terms.currency_exponent,request.selection.additional_registers,
         JSON.stringify(pricingSnapshot),JSON.stringify(terms),JSON.stringify(entitlements),
         request.idempotency_key,requestChecksum,quoteChecksum,actor.user_id,sessionId,terms.expires_at,
       ]);
 
-      const amount=payableAmount(preview.subtotal_minor,terms.currency_exponent);
+      if(renewal)await c.query(`INSERT INTO subscriptions.subscription_renewal_collections
+        (quote_id,tenant_id,company_id,license_id,period_start,offer_id) VALUES($1,$2,$3,$4,$5,$6)`,
+        [request.id,request.tenant_id,request.company_id,renewal.licenseId,renewal.period_start,renewal.offerId]);
+
+      const amount=payableAmount(totalMinor,terms.currency_exponent);
       const groupId=uuidV7();
       const paymentId=uuidV7();
       const attemptId=uuidV7();
@@ -351,7 +354,7 @@ export class SubscriptionQuoteContracts{
 
       const payload=canonicalSessionTrustJson({
         quote_id:request.id,payment_id:paymentId,quote_checksum:quoteChecksum,
-        total_minor:preview.subtotal_minor,plan_id:request.plan_id,plan_version:request.plan_version,
+        total_minor:totalMinor,plan_id:request.plan_id,plan_version:request.plan_version,
       });
       await c.query(`INSERT INTO audit.audit_events(id,actor_type,actor_id,session_id,action_code,resource_type,resource_reference_kind,resource_id,
         correlation_id,schema_version,reported_at,server_recorded_at,result,new_value,payload_checksum)
@@ -367,10 +370,10 @@ export class SubscriptionQuoteContracts{
       // Provider I/O is outside the SQL transaction so locks are not held on network waits.
       let providerOpenStatus:"OPENED"|"NOT_CONFIGURED"|"PROVIDER_UNAVAILABLE"="NOT_CONFIGURED";
       let qr:string|null=null;
-      const amountScale6=subscriptionAmountToScale6(preview.subtotal_minor,terms.currency_exponent);
-      if(this.factusPay===null){
+      const amountScale6=subscriptionAmountToScale6(totalMinor,terms.currency_exponent);
+      if(this.factusPay===null||renewal){
         return {
-          quoteId:request.id,paymentId,totalMinor:preview.subtotal_minor,currencyCode:preview.currency_code,
+          quoteId:request.id,paymentId,totalMinor:totalMinor,currencyCode:"COP",
           expiresAt:terms.expires_at,quoteChecksum,providerReference,providerOpenStatus,qr,
           paymentStatus:"PENDING" as const,idempotent:false as const,
         };
@@ -410,8 +413,8 @@ export class SubscriptionQuoteContracts{
       return {
         quoteId:request.id,
         paymentId,
-        totalMinor:preview.subtotal_minor,
-        currencyCode:preview.currency_code,
+        totalMinor:totalMinor,
+        currencyCode:"COP",
         expiresAt:terms.expires_at,
         quoteChecksum,
         providerReference,
@@ -515,7 +518,7 @@ export class SubscriptionQuoteContracts{
           p.currency_code,p.tenant_id,p.company_id,a.id AS attempt_id,a.status AS attempt_status,
           a.provider_reference,a.integration_id,a.evidence_snapshot,q.id AS quote_id,q.quote_checksum,
           q.provider_reference AS quote_provider_reference,q.expires_at,q.total_minor,q.currency_exponent,
-          q.created_at AS quote_created_at
+          q.created_at AS quote_created_at,(q.pricing_snapshot ? 'renewal') AS is_renewal
         FROM payments.payments p
         JOIN payments.payment_groups g ON g.id=p.payment_group_id AND g.tenant_id=p.tenant_id
         JOIN payments.payment_attempts a ON a.payment_id=p.id AND a.tenant_id=p.tenant_id
@@ -526,9 +529,10 @@ export class SubscriptionQuoteContracts{
         tenant_id:string;company_id:string;attempt_id:string;attempt_status:string;
         provider_reference:string;integration_id:string;evidence_snapshot:unknown;
         quote_id:string;quote_checksum:string;quote_provider_reference:string;expires_at:Date;
-        total_minor:string|number;currency_exponent:number;quote_created_at:Date;
+        total_minor:string|number;currency_exponent:number;quote_created_at:Date;is_renewal:boolean;
       }|undefined;
       if(!row)throw Error("SUBSCRIPTION_PAYMENT_NOT_FOUND");
+      if(row.is_renewal&&!this.renewalCollectionEnabled)throw Error("SUBSCRIPTION_RENEWAL_COLLECTION_NOT_PROVISIONED");
       if(row.provider_reference!==row.quote_provider_reference)throw Error("SUBSCRIPTION_PAYMENT_REFERENCE_MISMATCH");
       if(row.currency_code!=="COP")throw Error("SUBSCRIPTION_PAYMENT_CURRENCY_MISMATCH");
 
@@ -537,8 +541,11 @@ export class SubscriptionQuoteContracts{
           throw Error("SUBSCRIPTION_PAYMENT_EVIDENCE_CONFLICT");
         }
         const source=evidenceSourceOf(row.evidence_snapshot)!;
+        const renewedLicenseId=row.is_renewal?(await c.query(`SELECT rc.license_id FROM subscriptions.subscription_renewal_collections rc
+          JOIN subscriptions.subscription_renewal_settlements st ON st.quote_id=rc.quote_id AND st.payment_id=$2 WHERE rc.quote_id=$1`,[row.quote_id,row.payment_id])).rows[0]?.license_id:null;
+        if(row.is_renewal&&!renewedLicenseId)throw Error("SUBSCRIPTION_RENEWAL_SETTLEMENT_REQUIRED");
         await c.query("COMMIT");
-        return {
+        return {...(renewedLicenseId?{renewedLicenseId:String(renewedLicenseId)}:{}),
           paymentId:row.payment_id,quoteId:row.quote_id,status:"CONFIRMED" as const,
           source,idempotent:true as const,
         };
@@ -592,6 +599,8 @@ export class SubscriptionQuoteContracts{
       ) SELECT $1,p.tenant_id,p.payment_group_id,p.id,'SUBSCRIPTION_QUOTE',$2,p.confirmed_amount,p.currency_code,1,clock_timestamp()
         FROM payments.payments p WHERE p.id=$3`,[uuidV7(),row.quote_id,row.payment_id]);
 
+      const renewedLicenseId=row.is_renewal?await settleManualRenewal(c,{quoteId:row.quote_id,paymentId:row.payment_id,
+        bankReference:request.bank_reference,depositAt:request.deposit_at}):null;
       const payload=canonicalSessionTrustJson({
         payment_id:row.payment_id,quote_id:row.quote_id,source:"BANK_MANUAL_VERIFIED",
         bank_reference:request.bank_reference,receiving_bank:request.receiving_bank,
@@ -609,7 +618,7 @@ export class SubscriptionQuoteContracts{
       await c.query("COMMIT");
       return {
         paymentId:row.payment_id,quoteId:row.quote_id,status:"CONFIRMED" as const,
-        source:"BANK_MANUAL_VERIFIED" as const,idempotent:false as const,
+        source:"BANK_MANUAL_VERIFIED" as const,idempotent:false as const,...(renewedLicenseId?{renewedLicenseId}:{}),
       };
     }catch(error){
       await c.query("ROLLBACK");
@@ -654,17 +663,18 @@ export class SubscriptionQuoteContracts{
         throw Error("LICENSING_CURRENT_GLOBAL_CREDENTIAL_REQUIRED");
       }
       const row=(await c.query(`SELECT p.id AS payment_id,q.id AS quote_id,q.tenant_id,q.company_id,
-          q.provider_reference,q.total_minor,q.currency_exponent,q.expires_at,p.status AS payment_status,a.status AS attempt_status
+          q.provider_reference,(q.pricing_snapshot ? 'renewal') AS is_renewal,q.total_minor,q.currency_exponent,q.expires_at,p.status AS payment_status,a.status AS attempt_status
         FROM payments.payments p
         JOIN payments.payment_groups g ON g.id=p.payment_group_id AND g.tenant_id=p.tenant_id
         JOIN payments.payment_attempts a ON a.payment_id=p.id AND a.tenant_id=p.tenant_id
         JOIN subscriptions.license_quotes q ON q.id=g.collection_subject_id
         WHERE p.id=$1 AND g.collection_subject_type='SUBSCRIPTION_QUOTE'
-        FOR SHARE OF p,a,q`,[request.payment_id])).rows[0] as {
-        payment_id:string;quote_id:string;tenant_id:string;company_id:string;provider_reference:string;
+        FOR SHARE OF p,a`,[request.payment_id])).rows[0] as {
+        payment_id:string;quote_id:string;tenant_id:string;company_id:string;provider_reference:string;is_renewal:boolean;
         total_minor:string|number;currency_exponent:number;expires_at:Date;payment_status:string;attempt_status:string;
       }|undefined;
       if(!row)throw Error("SUBSCRIPTION_PAYMENT_NOT_FOUND");
+      if(row.is_renewal)throw Error("SUBSCRIPTION_RENEWAL_MANUAL_ONLY");
       if(row.payment_status!=="PENDING"||row.attempt_status!=="PENDING")throw Error("SUBSCRIPTION_PAYMENT_NOT_PENDING");
       if(row.expires_at.getTime()<=Date.now())throw Error("SUBSCRIPTION_QUOTE_EXPIRED");
       const amountScale6=subscriptionAmountToScale6(Number(row.total_minor),Number(row.currency_exponent));
@@ -755,7 +765,7 @@ export class SubscriptionQuoteContracts{
       ))throw Error("LICENSING_GLOBAL_LICENSE_ISSUE_REQUIRED");
       const rows=(await c.query(`SELECT q.id AS quote_id,p.id AS payment_id,q.tenant_id,q.company_id,
           q.total_minor::bigint AS total_minor,q.currency_code,q.expires_at,q.plan_id,q.plan_version,
-          q.provider_reference,a.evidence_snapshot
+          q.provider_reference,a.evidence_snapshot,(q.pricing_snapshot ? 'renewal') AS manual_renewal
         FROM payments.payments p
         JOIN payments.payment_groups g ON g.id=p.payment_group_id AND g.tenant_id=p.tenant_id
         JOIN payments.payment_attempts a ON a.payment_id=p.id AND a.tenant_id=p.tenant_id
@@ -765,7 +775,7 @@ export class SubscriptionQuoteContracts{
         ORDER BY q.created_at DESC
         LIMIT 100`)).rows as Array<{
         quote_id:string;payment_id:string;tenant_id:string;company_id:string;total_minor:string|number;
-        currency_code:string;expires_at:Date;plan_id:string;plan_version:number;provider_reference:string;
+        currency_code:string;expires_at:Date;plan_id:string;plan_version:number;provider_reference:string;manual_renewal:boolean;
       }>;
       await c.query("COMMIT");
       return {
@@ -781,6 +791,7 @@ export class SubscriptionQuoteContracts{
           planVersion:Number(row.plan_version),
           providerReference:String(row.provider_reference),
           paymentStatus:"PENDING" as const,
+          ...(row.manual_renewal?{manualRenewal:true}:{}),
         })),
       };
     }catch(error){
@@ -818,7 +829,7 @@ export class SubscriptionQuoteContracts{
       const row=(await c.query(`SELECT p.id AS payment_id,p.status AS payment_status,p.expected_amount::text AS expected_amount,
           p.currency_code,a.status AS attempt_status,a.provider_reference,a.evidence_snapshot,
           q.id AS quote_id,q.quote_checksum,q.provider_reference AS quote_provider_reference,
-          q.expires_at,q.total_minor,q.currency_exponent
+          q.expires_at,q.total_minor,q.currency_exponent,(q.pricing_snapshot ? 'renewal') AS is_renewal
         FROM payments.payments p
         JOIN payments.payment_groups g ON g.id=p.payment_group_id AND g.tenant_id=p.tenant_id
         JOIN payments.payment_attempts a ON a.payment_id=p.id AND a.tenant_id=p.tenant_id
@@ -828,9 +839,10 @@ export class SubscriptionQuoteContracts{
         payment_id:string;payment_status:string;expected_amount:string;currency_code:string;
         attempt_status:string;provider_reference:string;evidence_snapshot:unknown;
         quote_id:string;quote_checksum:string;quote_provider_reference:string;expires_at:Date;
-        total_minor:string|number;currency_exponent:number;
+        total_minor:string|number;currency_exponent:number;is_renewal:boolean;
       }|undefined;
       if(!row)throw Error("SUBSCRIPTION_PAYMENT_NOT_FOUND");
+      if(row.is_renewal)throw Error("SUBSCRIPTION_RENEWAL_MANUAL_ONLY");
       if(row.provider_reference!==row.quote_provider_reference)throw Error("SUBSCRIPTION_PAYMENT_REFERENCE_MISMATCH");
       if(row.currency_code!=="COP")throw Error("SUBSCRIPTION_PAYMENT_CURRENCY_MISMATCH");
 

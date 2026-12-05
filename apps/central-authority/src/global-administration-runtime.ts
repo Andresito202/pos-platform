@@ -19,6 +19,7 @@ export async function prepareGlobalAdministrationRuntime(input:{
   targetedOffersEnabled?:boolean;
   offerCampaignsEnabled?:boolean;
   offerAcceptancesEnabled?:boolean;
+  renewalCollectionEnabled?:boolean;
 }){
   const p=GlobalAdministrationProvisionSchema.parse(JSON.parse(managed(input.provisionFile,32768))),l=p.limits;
   const found=(await input.pool.query(`SELECT current_database() AS db,current_user='pos_platform_app' AND NOT rolsuper AND NOT rolbypassrls
@@ -50,6 +51,7 @@ export async function prepareGlobalAdministrationRuntime(input:{
     licenseAuthority:input.licenseAuthority,
     ...(input.targetedOffersEnabled ? { targetedOffersEnabled: true } : {}),
     ...(input.offerCampaignsEnabled ? { offerCampaignsEnabled: true } : {}),
+    ...(input.renewalCollectionEnabled ? { renewalCollectionEnabled: true } : {}),
     ...(input.offerAcceptancesEnabled ? { offerAcceptancesEnabled: true } : {})});
   const assets=createGlobalAdministrationAssets({directory:p.renderer.directory,maximumAssetBytes:p.renderer.maximum_asset_bytes,origin:input.origin,
     turnstileEnabled:turnstileSiteKey!==null});

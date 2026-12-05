@@ -166,12 +166,12 @@ export function readLicenseCapacitySuccessor(path:string, keys:ReadonlyMap<strin
   }catch{return null;}
 }
 
-export function readLicenseCapacityProvision(path: string) {
+export function readLicenseCapacityProvision(path: string, asOf = Date.now()) {
   if (!isAbsolute(path)) throw Error("LICENSE_MANAGED_ABSOLUTE_FILE_REQUIRED");
   const stat = lstatSync(path);
   if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 262144) throw Error("LICENSE_MANAGED_FILE_REJECTED");
   const current=parseLicenseCapacityProvision(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(path))));
-  const staged=readLicenseCapacitySuccessor(path,current.keys,Date.now());
+  const staged=readLicenseCapacitySuccessor(path,current.keys,asOf);
   if(staged&&isContinuousLicenseSuccessor(current.artifact.claims,staged.claims))
     return {...current,artifact:staged};
   return current;

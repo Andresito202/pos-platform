@@ -142,7 +142,7 @@ export class GlobalOfferCampaigns {
   }
 }
 
-export async function businessOfferAlerts(c:PoolClient,session:AuthenticatedBusinessSession,action:"list"|"ack"|"accept",body:Record<string,unknown>,acceptancesEnabled=false){
+export async function businessOfferAlerts(c:PoolClient,session:AuthenticatedBusinessSession,action:"list"|"ack"|"accept",body:Record<string,unknown>,acceptancesEnabled=false,renewalCollectionEnabled=false){
   if(action==="list" && Object.keys(body).length)bad();
   if(action==="accept"&&!acceptancesEnabled)throw new TargetedOfferRejection(404,"OFFER_ACCEPTANCE_NOT_FOUND");
   await c.query("SELECT set_config('app.targeted_offer_reader',$1,true),set_config('app.targeted_offer_writer','',true),set_config('app.targeted_offer_campaign','',true)",[session.membershipId]);
@@ -172,13 +172,18 @@ export async function businessOfferAlerts(c:PoolClient,session:AuthenticatedBusi
   }
   const active="(o.revoked_at IS NULL AND o.expires_at>statement_timestamp())";
   const acceptanceFields=acceptancesEnabled?",o.campaign_id,r.accepted_at":"";
+  const settlementField=renewalCollectionEnabled?`,(
+    SELECT max(st.settled_at) FROM subscriptions.subscription_renewal_collections rc
+    JOIN subscriptions.subscription_renewal_settlements st ON st.quote_id=rc.quote_id
+    WHERE rc.tenant_id=o.tenant_id AND rc.company_id=o.company_id AND rc.offer_id=o.id
+  ) AS renewal_applied_at`:"";
   const acceptanceJoin=acceptancesEnabled?`LEFT JOIN subscriptions.commercial_offer_acceptances r ON
       r.offer_id=o.id AND r.tenant_id=o.tenant_id AND r.company_id=o.company_id`:"";
   const rows=(await c.query(`
     SELECT o.id,co.trade_name AS name,o.kind,o.title,o.terms,o.discount_percent,o.published_at,o.expires_at,
       CASE WHEN o.revoked_at IS NOT NULL THEN 'REVOKED' WHEN o.expires_at<=statement_timestamp() THEN 'EXPIRED' ELSE 'ACTIVE' END AS status,
       (a.offer_id IS NULL AND ${active}) AS unread,
-      (count(*) FILTER (WHERE a.offer_id IS NULL AND ${active}) OVER())::int AS unread_count${acceptanceFields}
+      (count(*) FILTER (WHERE a.offer_id IS NULL AND ${active}) OVER())::int AS unread_count${acceptanceFields}${settlementField}
     FROM subscriptions.targeted_commercial_offers o
     JOIN organization.companies co ON co.id=o.company_id AND co.tenant_id=o.tenant_id AND co.status='ACTIVE'
     LEFT JOIN subscriptions.commercial_offer_alert_reads a ON a.offer_id=o.id AND a.tenant_id=o.tenant_id AND a.membership_id=$2
@@ -188,6 +193,7 @@ export async function businessOfferAlerts(c:PoolClient,session:AuthenticatedBusi
   return OfferAlertsSchema.parse({unreadCount:rows[0]?.unread_count??0,offers:rows.map(r=>({
     id:r.id,companyName:r.name,kind:r.kind,title:r.title,terms:r.terms,discountPercent:r.discount_percent,status:r.status,
     publishedAt:r.published_at.toISOString(),expiresAt:r.expires_at.toISOString(),unread:r.unread,
+    ...(renewalCollectionEnabled?{renewalAppliedAt:r.renewal_applied_at?.toISOString()??null}:{}),
     ...(acceptancesEnabled?{canAccept:r.campaign_id!==null&&r.status==="ACTIVE"&&r.accepted_at===null,acceptedAt:r.accepted_at?.toISOString()??null}:{}),
   }))});
 }
