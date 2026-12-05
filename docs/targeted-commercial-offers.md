@@ -177,3 +177,25 @@ y mantiene inmutable el artefacto emitido. La renovación debe usar una versión
 firmada que reemplace la anterior sin revocar la caja durante la transición.
 Solo se debe habilitar pago cuando se pruebe ese reemplazo y el cruce con el
 importe confirmado en el siguiente periodo.
+
+### Continuidad local del permiso firmado
+
+El Servicio Local puede preparar una versión futura firmada junto al permiso
+instalado. No reemplaza el permiso vigente al descargarla y no acusa como
+recibida una versión que aún no autoriza operaciones. Las lecturas de
+capacidad y módulos solo consideran el sucesor desde su fecha de inicio,
+aunque Caja se haya reiniciado o no tenga conexión en ese momento. Se usa
+exclusivamente la confianza ya instalada. El sucesor debe extender el
+vencimiento, sin hueco, y mantener licencia, comercio, dispositivo, plan,
+entitlements y cajas. Una firma inválida no desplaza el permiso actual.
+Después de aceptar la versión superior se conserva la protección contra
+retroceso y no se levantan suspensiones ni revocaciones. La descarga
+serializa las escrituras del archivo dentro del Servicio Local.
+
+Verificado en SQLite y permisos locales con dos artefactos Ed25519, fecha
+controlada, reinicio y sin descarga en el momento del cambio. El callback
+Android mantiene la caja anterior si aún pasa la autorización local, sin
+confirmar la versión futura. El punto de lectura es compartido, pero no se
+probó la entrega automática en una instalación Windows enrolada. Central
+todavía no emite ese sucesor a partir de un pago de renovación conciliado:
+ningún cobro de renovación se habilita con este cambio.

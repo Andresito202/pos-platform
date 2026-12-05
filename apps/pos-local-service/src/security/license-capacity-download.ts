@@ -3,11 +3,33 @@ import {isAbsolute} from "node:path";
 import {createHash,verify} from "node:crypto";
 import {LICENSE_LOCAL_ACCEPTANCE_PATH,LicenseLocalAcceptanceReceiptSchema,uuidV7,canonicalSessionTrustJson,validateCommercialHttpsOrigin,SignedLicenseCapacityRevocationSchema} from "@pos-platform/contracts";
 import type {LocalDatabase} from "@pos-platform/database-sqlite";
-import {LicenseCapacityProvisionSchema,parseLicenseCapacityProvision,parseLicenseCapacityKeys} from "./license-capacity-gate.js";
-import {LicenseVerifier} from "./license-verifier.js";
+import {LicenseCapacityProvisionSchema,parseLicenseCapacityProvision,parseLicenseCapacityKeys,isContinuousLicenseSuccessor,licenseCapacitySuccessorPath,readLicenseCapacitySuccessor} from "./license-capacity-gate.js";
+import {LicenseVerifier,unsignedLicenseCapacityBytes} from "./license-verifier.js";
 import {TrustedClockGuard} from "./trusted-clock.js";
 import type {CommercialDeviceCredentialProvider} from "./commercial-device-credential.js";
 import {LocalSecurityLifecycle} from "./security-lifecycle.js";
+
+// The local service owns this provision file. Serialize overlapping downloads
+// so an older response cannot pass the version check against the same old file.
+const provisionWrites = new Map<string, Promise<void>>();
+async function serializeProvisionWrite<T>(path:string,work:()=>Promise<T>):Promise<T>{
+  const prior=provisionWrites.get(path)??Promise.resolve();
+  let release!:()=>void;
+  const current=new Promise<void>(resolve=>{release=resolve;});
+  provisionWrites.set(path,current);
+  await prior;
+  try{return await work();}
+  finally{
+    release();
+    if(provisionWrites.get(path)===current)provisionWrites.delete(path);
+  }
+}
+
+function readableWithInstalledTrust(current:ReturnType<typeof LicenseCapacityProvisionSchema.parse>,candidate:typeof current.artifact):boolean{
+  const key=parseLicenseCapacityKeys(current.keys).get(candidate.claims.key_id);
+  return !!key && key.status!=="REVOKED" &&
+    verify(null,unsignedLicenseCapacityBytes(candidate.claims),key.key,Buffer.from(candidate.signature,"base64url"));
+}
 
 /** Installer-owned trust only. Remote key metadata can never bootstrap trust.
  * Public artifacts are replaced atomically; credentials remain in OS custody. */
@@ -47,26 +69,53 @@ export async function downloadLicenseCapacity(input:{origin:string;activationId:
     }).immediate();
     return {status:"REVOKED" as const,licenseVersion:c.revocation_sequence,usableNow:false};
   }
-  const p=LicenseCapacityProvisionSchema.parse({profile:"CAMACHO_LICENSE_CAPACITY_PROVISION_V2",keys:trustKeys,artifact:remote.artifact}),parsed=parseLicenseCapacityProvision(p);
-  const checked=new LicenseVerifier(parsed.keys,new TrustedClockGuard(input.database)).verifyCapacity(p.artifact,input.binding,true),c=checked.claims;
-  if(!["VALID","NOT_YET_VALID"].includes(checked.decision)||!c||c.tenant_id!==input.binding.tenantId||c.company_id!==input.binding.companyId)throw Error("LICENSE_DOWNLOAD_SIGNATURE_OR_BINDING_REJECTED");
-  const allocation = input.allocation;
-  if (allocation && !c.cash_register_capacity.allocations.some(
-    (entry) => entry.branch_id === allocation.branchId && entry.register_id === allocation.registerId,
-  )) {
-    throw Error("LICENSE_DOWNLOAD_ALLOCATION_REJECTED");
-  }
-  const digest=(v:unknown)=>createHash("sha256").update(canonicalSessionTrustJson(v)).digest("hex");
-  try{const stat=await lstat(input.provisionFile);if(!stat.isFile()||stat.isSymbolicLink()||stat.size>262144)throw Error("LICENSE_DOWNLOAD_DESTINATION_REJECTED");
-    const old=LicenseCapacityProvisionSchema.parse(JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(await readFile(input.provisionFile)))).artifact.claims;
-    if(old.license_id!==c.license_id||old.license_version>c.license_version||old.license_version===c.license_version&&digest(old)!==digest(c))throw Error("LICENSE_DOWNLOAD_ROLLBACK_OR_CONFLICT");
-  }catch(error){if(!(error instanceof Error&&"code" in error&&error.code==='ENOENT'))throw error;}
-  if(input.signal.aborted)throw Error("LICENSE_DOWNLOAD_CANCELLED");
-  const temporary=input.provisionFile+"."+uuidV7()+".tmp";
-  try{await writeFile(temporary,JSON.stringify(p),{flag:"wx",mode:0o600,flush:true});
-    if(input.signal.aborted)throw Error("LICENSE_DOWNLOAD_CANCELLED");await rename(temporary,input.provisionFile);
-  }finally{await unlink(temporary).catch(()=>undefined);}
-  return {status:"STORED" as const,licenseVersion:c.license_version,usableNow:checked.decision==="VALID",payloadChecksum:digest(c)};
+  return serializeProvisionWrite(input.provisionFile,async()=>{
+    if(input.signal.aborted)throw Error("LICENSE_DOWNLOAD_CANCELLED");
+    const p=LicenseCapacityProvisionSchema.parse({profile:"CAMACHO_LICENSE_CAPACITY_PROVISION_V2",keys:trustKeys,artifact:remote.artifact});
+    const parsed=parseLicenseCapacityProvision(p);
+    const checked=new LicenseVerifier(parsed.keys,new TrustedClockGuard(input.database)).verifyCapacity(p.artifact,input.binding,true);
+    const c=checked.claims;
+    if(!["VALID","NOT_YET_VALID"].includes(checked.decision)||!c||c.tenant_id!==input.binding.tenantId||c.company_id!==input.binding.companyId)
+      throw Error("LICENSE_DOWNLOAD_SIGNATURE_OR_BINDING_REJECTED");
+    const allocation=input.allocation;
+    if(allocation&&!c.cash_register_capacity.allocations.some(
+      entry=>entry.branch_id===allocation.branchId&&entry.register_id===allocation.registerId,
+    ))throw Error("LICENSE_DOWNLOAD_ALLOCATION_REJECTED");
+
+    const digest=(v:unknown)=>createHash("sha256").update(canonicalSessionTrustJson(v)).digest("hex");
+    let path=input.provisionFile, contents:unknown=p;
+    let staged=false;
+    try{
+      const stat=await lstat(input.provisionFile);
+      if(!stat.isFile()||stat.isSymbolicLink()||stat.size>262144)throw Error("LICENSE_DOWNLOAD_DESTINATION_REJECTED");
+      const old=LicenseCapacityProvisionSchema.parse(JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(await readFile(input.provisionFile))));
+      const current=old.artifact.claims;
+      const existing=readLicenseCapacitySuccessor(input.provisionFile,parseLicenseCapacityKeys(old.keys));
+      if(current.license_id!==c.license_id||current.license_version>c.license_version||
+          current.license_version===c.license_version&&digest(current)!==digest(c)||
+          existing&&(existing.claims.license_version>c.license_version&&c.license_version!==current.license_version||
+          existing.claims.license_version===c.license_version&&digest(existing.claims)!==digest(c)))
+        throw Error("LICENSE_DOWNLOAD_ROLLBACK_OR_CONFLICT");
+      if(existing&&c.license_version===current.license_version&&existing.claims.license_version>c.license_version){
+        if(Date.now()>=Date.parse(existing.claims.not_before))throw Error("LICENSE_DOWNLOAD_ROLLBACK_OR_CONFLICT");
+        return {status:"STORED" as const,licenseVersion:c.license_version,usableNow:checked.decision==="VALID",payloadChecksum:digest(c)};
+      }
+      if(checked.decision==="NOT_YET_VALID"&&current.license_version!==c.license_version){
+        if(!isContinuousLicenseSuccessor(current,c)||!readableWithInstalledTrust(old,p.artifact))
+          throw Error("LICENSE_RENEWAL_CONTINUITY_REJECTED");
+        path=licenseCapacitySuccessorPath(input.provisionFile);contents=p.artifact;staged=true;
+      }
+    }catch(error){if(!(error instanceof Error&&"code" in error&&error.code==="ENOENT"))throw error;}
+    if(input.signal.aborted)throw Error("LICENSE_DOWNLOAD_CANCELLED");
+    const temporary=path+"."+uuidV7()+".tmp";
+    try{
+      await writeFile(temporary,JSON.stringify(contents),{flag:"wx",mode:0o600,flush:true});
+      if(input.signal.aborted)throw Error("LICENSE_DOWNLOAD_CANCELLED");
+      await rename(temporary,path);
+    }finally{await unlink(temporary).catch(()=>undefined);}
+    if(staged)return {status:"STAGED" as const,licenseVersion:c.license_version,usableNow:false};
+    return {status:"STORED" as const,licenseVersion:c.license_version,usableNow:checked.decision==="VALID",payloadChecksum:digest(c)};
+  });
 }
 
 
