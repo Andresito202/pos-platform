@@ -158,6 +158,20 @@ const subscriptionFulfillmentRuntime = await (async () => {
   }
 })();
 
+const targetedOffersEnabled = deployment?.environment === "PREPRODUCTION" && process.env.CENTRAL_TARGETED_OFFERS_ENABLED === "1";
+if (targetedOffersEnabled) {
+  const checksum = process.env.CENTRAL_TARGETED_OFFERS_MIGRATION_SHA256 ?? "";
+  if (!globalProvision || !businessProvision || !/^[a-f0-9]{64}$/.test(checksum)) {
+    await pool.end();
+    throw Error("TARGETED_OFFERS_PREPRODUCTION_AND_REGISTERED_SCHEMA_REQUIRED");
+  }
+  const migration = await pool.query(`SELECT 1 FROM platform.target_migration_executions
+    WHERE migration_id='045_targeted_commercial_offers' AND status='APPLIED' AND encode(checksum,'hex')=$1`,[checksum]);
+  if (migration.rowCount !== 1) {
+    await pool.end();
+    throw Error("TARGETED_OFFERS_REGISTERED_SCHEMA_REQUIRED");
+  }
+}
 const globalHandler = await (async () => {
   if (!globalProvision || !deployment) return undefined;
   const environment = deployment.environment;
@@ -173,6 +187,7 @@ const globalHandler = await (async () => {
       portal: await prepareGlobalAdministrationRuntime({
         pool, provisionFile: globalProvision, origin: deployment.origin,
         licenseAuthority: licenseRuntime.authority,
+        targetedOffersEnabled,
         subscriptionFulfillment: subscriptionFulfillmentRuntime?.fulfillment ?? null,
         factusPay: subscriptionFactusPayGateway,
       }),
@@ -266,7 +281,7 @@ const businessHandler = await (async () => {
   if (!deployment || deployment.environment === "LOCAL") throw Error("BUSINESS_REAL_DEPLOYMENT_REQUIRED");
   verifyCentralTlsIdentity(deployment, tlsCert, createPrivateKey(tlsKey));
   try { return await prepareBusinessAdministrationRuntime(pool, businessProvision, deployment.origin,
-    deployment.environment === "PREPRODUCTION" && process.env.CENTRAL_COMMERCIAL_PROVISIONING_RECOVERY_ENABLED === "1"); }
+    deployment.environment === "PREPRODUCTION" && process.env.CENTRAL_COMMERCIAL_PROVISIONING_RECOVERY_ENABLED === "1", targetedOffersEnabled); }
   catch (error) { await pool.end(); throw error; }
 })();
 

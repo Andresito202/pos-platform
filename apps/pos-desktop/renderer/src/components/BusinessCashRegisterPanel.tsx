@@ -1,3 +1,4 @@
+import { BusinessTargetedOffers } from "./BusinessTargetedOffers.js";
 import { useEffect, useRef, useState } from "react";
 import { uuidV7, type CashRegisterMasterRow, type BusinessContextsSchema, type CashRegisterCreateRequest } from "@pos-platform/contracts";
 import type * as z from "zod";
@@ -74,6 +75,7 @@ export function BusinessCashRegisterPanel(): React.JSX.Element {
       </div>
       <button disabled={busy} onClick={() => void run(async () => { await client.logout(); setAuthenticated(false); setContexts([]); setRegisters([]); setSelected(""); setNotice("Sesión cerrada correctamente."); })}>Cerrar sesión</button>
     </header>
+    {client.hasTargetedOffers && <BusinessTargetedOffers client={client} />}
     <label className="pos-admin-scope-select">Empresa, sucursal y licencia<select value={selected} disabled={busy || pendingCreate.current !== null} onChange={e => {
       setSelected(e.target.value); setRegisters([]); setEditing(null); setNextCursor(null);
       const context = contexts[Number(e.target.value)]; if (context && e.target.value !== "") void run(() => load(context));

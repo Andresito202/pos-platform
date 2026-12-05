@@ -1,3 +1,4 @@
+import { TargetedOfferGlobalListSchema, type TargetedOfferScope, type TargetedOfferPublish } from "@pos-platform/contracts";
 import {LicenseAssignmentContextSchema,LicenseAssignmentContextRequestSchema,LicenseAllocationRequestSchema,LicenseActivationPageSchema,LicenseActivationPageRequestSchema,UuidSchema,LicenseOfferDraftSchema,SubscriptionQuoteRequestSchema,SubscriptionPaymentVerifyRequestSchema,SubscriptionBankManualConfirmRequestSchema,type LicenseOfferDraft} from "@pos-platform/contracts";
 import {acquireTurnstileToken} from "./turnstile-token.js";
 export class PlatformRequestError extends Error { constructor(message:string,readonly status:number){super(message);this.name="PlatformRequestError";} }
@@ -12,6 +13,8 @@ const encode=(value:ArrayBuffer)=>btoa(String.fromCharCode(...new Uint8Array(val
  * identifier, password, key or CSRF token is persisted in browser storage. */
 export class PlatformClient{
   private csrf:string|null=null;
+  private targetedOffersAllowed = false;
+  get hasTargetedOffers(){return this.targetedOffersAllowed;}
   constructor(private readonly location:Pick<Location,"protocol"|"origin">=window.location,private readonly transport:typeof fetch=(input,init)=>fetch(input,init)){
     if(location.protocol!=="https:")throw Error("La administración requiere el origen HTTPS de Central.");
   }
@@ -49,6 +52,7 @@ export class PlatformClient{
   }
   async login(email:string,password:string,signal:AbortSignal){
     this.csrf=null;
+    this.targetedOffersAllowed=false;
     const {turnstileSiteKey}=await this.loginPublicConfig(signal);
     const turnstileToken=turnstileSiteKey===null?undefined:await acquireTurnstileToken(turnstileSiteKey,signal);
     const start=await this.post("login/begin",{email,password,...(turnstileToken?{turnstileToken}:{})},signal);
@@ -62,7 +66,16 @@ export class PlatformClient{
         authenticatorData:encode(assertion.authenticatorData),signature:encode(assertion.signature),userHandle:assertion.userHandle?encode(assertion.userHandle):null}}},signal,start.csrfToken);
     if(result.authenticated!==true||result.scope!=="GLOBAL"||typeof result.csrfToken!=="string")throw Error("Central no confirmó la sesión GLOBAL.");
     this.csrf=result.csrfToken;
-    try{await this.post("session",{},signal);}catch(error){await this.logout().catch(()=>undefined);throw error;}
+    try{this.targetedOffersAllowed=(await this.post("session",{},signal)).targetedOffers===true;}catch(error){await this.logout().catch(()=>undefined);throw error;}
+  }
+  async targetedOffers(scope: TargetedOfferScope) {
+    return TargetedOfferGlobalListSchema.parse(await this.post("targeted-offers/list",scope));
+  }
+  async publishTargetedOffer(offer: TargetedOfferPublish) {
+    return TargetedOfferGlobalListSchema.parse(await this.post("targeted-offers/publish",offer));
+  }
+  async revokeTargetedOffer(scope: TargetedOfferScope,id: string) {
+    return TargetedOfferGlobalListSchema.parse(await this.post("targeted-offers/revoke",{...scope,id}));
   }
   async initializeTenant(request:{
     tenantName:string;
