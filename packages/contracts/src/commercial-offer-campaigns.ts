@@ -40,3 +40,14 @@ export const OfferCampaignResponsesSchema = z.object({
   campaignId, acceptedCount:z.number().int().nonnegative(),
   recipients:z.array(z.object({ companyName:z.string(), organizationName:z.string(), acceptedAt:z.string().datetime().nullable() }).strict()).max(OFFER_CAMPAIGN_LIMIT),
 }).strict();
+
+const renewalMinor = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+export const OfferRenewalPreviewSchema = z.discriminatedUnion("status",[
+  z.object({status:z.literal("NO_ELIGIBLE_LICENSE")}).strict(),
+  z.object({status:z.literal("REVIEW_REQUIRED")}).strict(),
+  z.object({status:z.literal("PREVIEW"),planName:z.string().min(1),
+    billingModel:z.enum(["MONTHLY","ANNUAL"]),currency:z.literal("COP"),
+    dueAt:z.string().datetime(),eligibleUntilExclusive:z.string().datetime(),
+    regularMinor:renewalMinor,discountMinor:renewalMinor,estimatedTotalMinor:renewalMinor}).strict(),
+]);
+export type OfferRenewalPreview = z.infer<typeof OfferRenewalPreviewSchema>;

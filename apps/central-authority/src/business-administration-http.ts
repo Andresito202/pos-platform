@@ -1,3 +1,4 @@
+import { previewOfferRenewal } from "./offer-renewal-preview.js";
 import { businessOfferAlerts } from "./commercial-offer-campaigns.js";
 import { TargetedOfferRejection } from "./targeted-commercial-offers.js";
 import { listTargetedOffersForBusiness } from "./targeted-commercial-offers.js";
@@ -59,6 +60,8 @@ export function createBusinessAdministrationHandler(
     } catch (e) { await c.query("ROLLBACK").catch(() => undefined); throw e; }
     finally { c.release(); }
   }
+  const isOfferRoute=(path:string|undefined)=>offerCampaignsEnabled && (path==="offer-alerts/list" || path==="offer-alerts/ack" ||
+    (offerAcceptancesEnabled && (path==="offer-alerts/accept" || path==="offer-alerts/renewal-preview")));
   return async (req: IncomingMessage, res: ServerResponse) => {
     try {
       if (!(req.socket instanceof TLSSocket) || !req.socket.encrypted ||
@@ -79,7 +82,7 @@ export function createBusinessAdministrationHandler(
       inspectCommercialHeaders(req);
       if (!limiter.allow(req.socket.remoteAddress ?? "unknown")) { sendCommercialJson(res, 429, { code: "BUSINESS_RATE_LIMITED" }); return; }
       if (!(targetedOffersEnabled && path === "targeted-offers/list") &&
-          !(offerCampaignsEnabled && (path==="offer-alerts/list" || path==="offer-alerts/ack" || (offerAcceptancesEnabled && path==="offer-alerts/accept"))) && !["login/begin", "login/complete", "session", "logout", "contexts", "cash-registers/list", "cash-registers/create", "cash-registers/edit", "cash-registers/retire"].includes(path ?? "")) {
+          !(isOfferRoute(path)) && !["login/begin", "login/complete", "session", "logout", "contexts", "cash-registers/list", "cash-registers/create", "cash-registers/edit", "cash-registers/retire"].includes(path ?? "")) {
         sendCommercialJson(res, 404, { code: "BUSINESS_NOT_FOUND" }); return;
       }
       const { object: body } = await readCommercialJsonBody(req, l.maximum_body_bytes);
@@ -135,9 +138,11 @@ export function createBusinessAdministrationHandler(
         const browserRequest = { method: req.method!, origin: policy.origin, fetchSite: "same-origin", cookie, csrfToken: csrf };
         const session = await authority.require(c, browserRequest, path === "logout" ? "LOGOUT" : "OPERATION");
         if (!session) throw new BusinessRejection(401, "BUSINESS_SESSION_REQUIRED");
-        if (offerCampaignsEnabled && (path==="offer-alerts/list" || path==="offer-alerts/ack" || (offerAcceptancesEnabled && path==="offer-alerts/accept"))) {
+        if (isOfferRoute(path)) {
           try {
-            const value=await businessOfferAlerts(c,session,path==="offer-alerts/ack"?"ack":path==="offer-alerts/accept"?"accept":"list",body,offerAcceptancesEnabled);
+            const value=path==="offer-alerts/renewal-preview"
+              ? await previewOfferRenewal(c,session,body,policy.license_policy.accepted_contract_policy_references)
+              : await businessOfferAlerts(c,session,path==="offer-alerts/ack"?"ack":path==="offer-alerts/accept"?"accept":"list",body,offerAcceptancesEnabled);
             if((await authority.require(c,browserRequest))?.sessionId!==session.sessionId)
               throw new BusinessRejection(401,"BUSINESS_SESSION_REQUIRED");
             return value;

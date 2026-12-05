@@ -1,4 +1,4 @@
-import { OfferAlertsSchema } from "@pos-platform/contracts";
+import { OfferAlertsSchema, OfferRenewalPreviewSchema } from "@pos-platform/contracts";
 import { TargetedOffersListSchema } from "@pos-platform/contracts";
 import { BUSINESS_API, BusinessContextsSchema, CashRegisterPageSchema, CashRegisterMasterRowSchema,
   BusinessScopeSchema, type CashRegisterMasterRow, type CashRegisterCreateRequest, uuidV7 } from "@pos-platform/contracts";
@@ -79,6 +79,7 @@ export class BusinessClient {
   }
   async offerAlerts(signal?:AbortSignal){return OfferAlertsSchema.parse(await this.post("offer-alerts/list",{},signal));}
   async acceptOffer(id:string,signal?:AbortSignal){return OfferAlertsSchema.parse(await this.post("offer-alerts/accept",{id},signal));}
+  async previewOfferRenewal(id:string,signal?:AbortSignal){return OfferRenewalPreviewSchema.parse(await this.post("offer-alerts/renewal-preview",{id},signal));}
   async acknowledgeOffer(id:string,signal?:AbortSignal){return OfferAlertsSchema.parse(await this.post("offer-alerts/ack",{id},signal));}
   async targetedOffers(){return TargetedOffersListSchema.parse(await this.post("targeted-offers/list",{}));}
   async contexts() { return BusinessContextsSchema.parse(await this.post("contexts", {})); }

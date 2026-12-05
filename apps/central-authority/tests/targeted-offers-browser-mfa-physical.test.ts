@@ -165,6 +165,42 @@ describe.skipIf(!adminUrl || !runtimeUrl)("targeted offers with real HTTPS and W
       const draftOffer={kind:"EARLY_PAYMENT",title:"Aviso privado",terms:"Renovación anual de prueba, no genera cobros.",discountPercent:15,
         expiresAt:new Date(Date.now()+86400000).toISOString()};
       const alertList=businesses+"offer-alerts/list", alertAck=businesses+"offer-alerts/ack", accept=businesses+"offer-alerts/accept";
+      async function seedRecurringLicense(buyerCompany:string){
+        const branch=uuidV7(),provider=uuidV7(),adapter=uuidV7(),integration=uuidV7(),plan=uuidV7();
+        const quote=uuidV7(),group=uuidV7(),payment=uuidV7(),collection=uuidV7(),license=uuidV7();
+        const checksum="a".repeat(64),code="TEST_"+plan.slice(-12).toUpperCase();
+        const actor=(await admin.query(`SELECT u.id AS user_id,s.id AS session_id FROM identity.users u
+          JOIN identity.sessions s ON s.user_id=u.id WHERE u.email=$1`,[platform.email])).rows[0]!;
+        // Payment and license history are synthetic. No provider call or charge.
+        const dueAt=new Date(Date.now()+7*86400000).toISOString();
+        const snapshot={offer:{id:plan,code,name:"Comercio Anual",profile:"CAMACHO_LICENSE_OFFER_V2",
+          billing_model:"ANNUAL",deployment_mode:"HYBRID",currency_code:"COP",currency_exponent:2,price_minor:6_000_000,
+          included_registers:1,additional_register_price_minor:800_000,support_price_minor:200_000,
+          support_charge:"OPTIONAL_SAME_TERM",support_term_months:12,policy_reference:"TEST_ONLY",publication_scope:"PREPRODUCTION"},
+          selection:{additional_registers:1,support:true}};
+        await admin.query(`INSERT INTO organization.branches(id,tenant_id,company_id,name,timezone,status,created_at,updated_at)
+          VALUES($1,$2,$3,'Sucursal de prueba','America/Bogota','ACTIVE',now(),now())`,[branch,tenant,buyerCompany]);
+        await admin.query(`INSERT INTO integrations.provider_registry(provider_id,provider_code,display_name,integration_class,status,created_at,updated_at)
+          VALUES($1,$2,'Prueba','OTHER_REVIEW_REQUIRED','ACTIVE',now(),now())`,[provider,code]);
+        await admin.query(`INSERT INTO integrations.provider_adapter_versions(provider_adapter_version_id,provider_id,adapter_code,adapter_version,contract_version,implementation_status,verification_status,created_at)
+          VALUES($1,$2,$3,'1',1,'IMPLEMENTED','MOCK_TESTED',now())`,[adapter,provider,code]);
+        await admin.query(`INSERT INTO integrations.external_integrations(id,tenant_id,company_id,provider_id,provider_code_snapshot,provider_adapter_version_id,environment,status,configuration_version,created_at,updated_at)
+          VALUES($1,$2,$3,$4,$5,$6,'TEST','CREATED',1,now(),now())`,[integration,tenant,buyerCompany,provider,code,adapter]);
+        await admin.query(`INSERT INTO licensing.plans(id,code,name,billing_model,deployment_mode,currency_code,price_minor,status,created_at,updated_at)
+          VALUES($1,$2,'Comercio Anual','ANNUAL','HYBRID','COP',6000000,'DRAFT',now(),now())`,[plan,code]);
+        await admin.query(`INSERT INTO subscriptions.license_quotes(id,tenant_id,company_id,merchant_tenant_id,merchant_company_id,integration_id,provider_reference,plan_id,plan_version,currency_code,total_minor,currency_exponent,included_registers,additional_registers,pricing_snapshot,terms_snapshot,entitlements_snapshot,idempotency_key,request_checksum,quote_checksum,created_by_user_id,created_by_session_id,created_at,expires_at)
+          VALUES($1::uuid,$2,$3,$2,$3,$4,$5,$6,1,'COP',7000000,2,1,1,$7::jsonb,$8::jsonb,'[]',$1::text,$9,$9,$10,$11,now(),now()+interval '1 hour')`,
+          [quote,tenant,buyerCompany,integration,collection,plan,JSON.stringify(snapshot),JSON.stringify({policy_reference:"TEST_ONLY",service_until:dueAt}),checksum,actor.user_id,actor.session_id]);
+        await admin.query(`INSERT INTO payments.payment_groups(id,tenant_id,company_id,branch_id,collection_subject_type,collection_subject_id,currency_code,expected_payable_amount,idempotency_key,request_checksum,correlation_id,created_at)
+          VALUES($1::uuid,$2,$3,$4,'SUBSCRIPTION_QUOTE',$5,'COP',70000,$1::text,$6,$7,now())`,[group,tenant,buyerCompany,branch,quote,checksum,uuidV7()]);
+        await admin.query(`INSERT INTO payments.payments(id,tenant_id,company_id,branch_id,payment_group_id,payment_method,expected_amount,currency_code,status,authority_type,operator_actor_type,idempotency_key,request_checksum,correlation_id,created_at,server_recorded_at)
+          VALUES($1::uuid,$2,$3,$4,$5,'QR',70000,'COP','CREATED','EXTERNAL_PROVIDER_AUTHORITATIVE','SYSTEM',$1::text,$6,$7,now(),now())`,[payment,tenant,buyerCompany,branch,group,checksum,uuidV7()]);
+        await admin.query("UPDATE payments.payments SET status='PENDING',version=version+1 WHERE id=$1",[payment]);
+        await admin.query("UPDATE payments.payments SET status='CONFIRMED',confirmed_amount=expected_amount,confirmed_at=now(),version=version+1 WHERE id=$1",[payment]);
+        await admin.query(`INSERT INTO licensing.licenses(id,tenant_id,plan_id,deployment_mode,contract_status,not_before,expires_at,policy_version,commercial_reference,created_at,updated_at)
+          VALUES($1,$2,$3,'HYBRID','ACTIVE',now(),$4,'TEST_ONLY',$5,now(),now())`,[license,tenant,plan,dueAt,"SUBSCRIPTION_PAYMENT:"+payment]);
+        return {dueAt};
+      }
       async function campaign(audience:unknown, expectedCount:number) {
         const draft={audience,offer:draftOffer};
         const p=await post(globals+"offer-campaigns/preview",draft,global);
@@ -191,12 +227,26 @@ describe.skipIf(!adminUrl || !runtimeUrl)("targeted offers with real HTTPS and W
       expect(accepted.status).toBe(200);
       expect(accepted.body).toMatchObject({unreadCount:0,offers:[{id:unreadId,canAccept:false,acceptedAt:expect.any(String)}]});
       expect((await post(accept,{id:unreadId},business)).body).toEqual(accepted.body);
+      const alertRenewal=businesses+"offer-alerts/renewal-preview";
+      expect((await post(alertRenewal,{id:unreadId},business)).body).toEqual({status:"NO_ELIGIBLE_LICENSE"});
+      expect((await post(alertRenewal,{id:unreadId},other)).status).toBe(404);
+      expect((await post(alertRenewal,{id:unreadId},across)).status).toBe(404);
+      expect((await post(alertRenewal,{id:unreadId,discountPercent:99},business)).status).toBe(400);
+      const firstPayment=await seedRecurringLicense(company);
+      const estimate=await post(alertRenewal,{id:unreadId},business);
+      expect(estimate.status).toBe(200);
+      expect(estimate.body).toEqual({status:"PREVIEW",planName:"Comercio Anual",billingModel:"ANNUAL",currency:"COP",
+        dueAt:firstPayment.dueAt,eligibleUntilExclusive:draftOffer.expiresAt,
+        regularMinor:7_000_000,discountMinor:900_000,estimatedTotalMinor:6_100_000});
+      await seedRecurringLicense(company);
+      expect((await post(alertRenewal,{id:unreadId},business)).body).toEqual({status:"REVIEW_REQUIRED"});
       const responses=await post(globals+"offer-campaigns/responses",{id:one},global);
       expect(responses.status).toBe(200);
       expect(responses.body).toMatchObject({acceptedCount:1,recipients:[{companyName:"Comercio de prueba A",acceptedAt:expect.any(String)}]});
       expect((await post(globals+"offer-campaigns/responses",{id:one},business)).status).toBe(403);
       expect((await post(globals+"offer-campaigns/revoke",{id:one},global)).body).toMatchObject({status:"REVOKED"});
       expect((await post(alertList,{},business)).body).toMatchObject({unreadCount:0,offers:[{id:unreadId,status:"REVOKED",canAccept:false,acceptedAt:expect.any(String)}]});
+      expect((await post(alertRenewal,{id:unreadId},business)).body).toEqual({status:"REVIEW_REQUIRED"});
       expect((await post(accept,{id:unreadId},business)).status).toBe(200); // existing receipt, not a second claim
       expect((await admin.query("SELECT count(*)::int AS n FROM subscriptions.commercial_offer_acceptances")).rows[0].n).toBe(1);
       const multi=await campaign({mode:"SELECTED",recipients:[scope,{tenantId:secondTenant,companyId:acrossCompany}]},2);
@@ -218,8 +268,8 @@ describe.skipIf(!adminUrl || !runtimeUrl)("targeted offers with real HTTPS and W
       expect((await admin.query("SELECT count(*)::int AS n FROM subscriptions.commercial_offer_campaigns")).rows[0].n).toBe(3);
       expect((await post(businesses+"logout",{},business)).body).toEqual({closed:true});
       expect((await post(businesses+"targeted-offers/list",{},business)).status).toBe(401);
-      expect((await admin.query("SELECT count(*)::int AS n FROM payments.payments")).rows[0].n).toBe(0);
-      expect((await admin.query("SELECT count(*)::int AS n FROM subscriptions.license_quotes")).rows[0].n).toBe(0);
+      expect((await admin.query("SELECT count(*)::int AS n FROM payments.payments")).rows[0].n).toBe(2);
+      expect((await admin.query("SELECT count(*)::int AS n FROM subscriptions.license_quotes")).rows[0].n).toBe(2);
     } finally {
       if(server.listening){server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));}
       await Promise.all([admin.end(),runtime.end()]);

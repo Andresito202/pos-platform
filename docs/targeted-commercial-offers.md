@@ -47,8 +47,8 @@ También hay una prueba independiente de inicio de sesión sin dobles de
 autoridad: `targeted-offers-browser-mfa-physical.test.ts`. Usa las rutas de
 ambos paneles mediante TLS y sesiones de cookies/CSRF reales, con cuentas y
 autenticadores efímeros. Comprueba publicación GLOBAL, lectura BUSINESS,
-exclusión de otra empresa, retiro, cierre de sesión y cero cotizaciones o
-pagos. Solo admite un PostgreSQL desechable en loopback con el nombre de base
+exclusión de otra empresa, retiro, cierre de sesión y ninguna cotización
+o pago nuevo fuera de los registros semilla de renovación. Solo admite un PostgreSQL desechable en loopback con el nombre de base
 y puerto que exige el modo aislado de Central; recibe
 `TARGETED_MFA_TEST_ADMIN_URL` y `TARGETED_MFA_TEST_RUNTIME_URL`. Requiere las
 migraciones de identidad, roles, límite de login 036 y ofertas 045. No equivale
@@ -123,3 +123,31 @@ mostrar «Aplicado» solo tras confirmar el recaudo por un canal autorizado.
 Certificar también vencimiento, reintentos, liberación de una reserva impaga,
 activaciones y que el periodo nuevo avance desde el vencimiento, no se solape
 con el anterior.
+
+### Consulta de renovación desde una oferta aceptada
+
+«Consultar descuento de renovación» está disponible bajo una oferta de pronto
+pago aceptada y activa. Usa la misma sesión BUSINESS, límites de solicitudes,
+CSRF y políticas de acceso al comercio. Central busca una sola licencia
+recurrente vigente o que aún esté en su fecha de vencimiento (Bogotá),
+vinculada a su cotización y a su pago original confirmado. Si hay varias
+licencias posibles, una licencia comercial no vinculada a este flujo, o falta
+un precio válido, no devuelve un importe asumido.
+
+La estimación repite la configuración y la tarifa del contrato original. El
+porcentaje se calcula en centavos sobre la licencia base, sin descontar cajas
+adicionales ni soporte; se redondea al centavo inferior. El límite informativo
+es el menor entre el vencimiento de la oferta y el inicio del día posterior al
+vencimiento de la licencia en Bogotá. No interpreta condiciones de texto, no
+fija una nueva tarifa ni genera una promesa de cobro. Muestra importe normal,
+descuento estimado, total y fecha límite.
+
+El alcance es de solo lectura y se mantiene bajo la habilitación de 047 en
+PREPRODUCTION. Las pruebas con PostgreSQL desechable y sesión WebAuthn sobre
+HTTPS cubren oferta sin licencia, estimación exacta, empresas ajenas, oferta
+retirada y licencias ambiguas; las dos cotizaciones y pagos semilla no cambian
+y no se generan nuevos. No se activan pagos de renovación: el cobro requiere
+el vínculo persistente al nuevo periodo, regla de elegibilidad estructurada y
+continuidad del artefacto firmado de la caja. La activación existente devuelve
+el artefacto anterior cuando ya está activo; cambiar solo la fecha en Central
+no renueva ese artefacto.
