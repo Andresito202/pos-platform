@@ -158,6 +158,8 @@ function operationTime(now: Date): {
 export function useCommercialSale({ canReadCatalog = false }: { canReadCatalog?: boolean } = {}): CommercialSaleState & {
   catalogItems: readonly CatalogItemListItem[];
   catalogBusy: boolean;
+  catalogError: string | null;
+  retryCatalog(): Promise<void>;
   catalogHasMore: boolean;
   listCatalogItems(query?: string): Promise<void>;
   loadMoreCatalogItems(): Promise<void>;
@@ -201,6 +203,8 @@ export function useCommercialSale({ canReadCatalog = false }: { canReadCatalog?:
   const [catalogItems, setCatalogItems] = useState<readonly CatalogItemListItem[]>([]);
   const [catalogHasMore, setCatalogHasMore] = useState(false);
   const [catalogBusy, setCatalogBusy] = useState(false);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const catalogRetryOffset = useRef(0);
   const catalogInFlight = useRef(false);
   const catalogQuery = useRef("");
   const [busy, setBusy] = useState(false);
@@ -316,37 +320,48 @@ export function useCommercialSale({ canReadCatalog = false }: { canReadCatalog?:
 
   const listCatalogItems = useCallback(async (query = "", offset = 0): Promise<void> => {
     if (!canReadCatalog) return;
-    // Confirmed mutations during an in-flight list must not be dropped. Queue a
-    // full refresh (offset 0) for after the current request. This is local-window
-    // invalidation only — not multi-cashier sync.
+    if (offset === 0 && query !== catalogQuery.current) {
+      // Track the submitted query, not the last response. The local inventory
+      // event must refresh the latest filter even while its request is pending.
+      catalogQuery.current = query;
+      setCatalogItems([]);
+      setCatalogHasMore(false);
+    }
     if (catalogInFlight.current) {
-      if (offset === 0) {
-        catalogRefreshPending.current = true;
-        catalogQuery.current = query;
-      }
+      if (offset === 0) catalogRefreshPending.current = true;
       return;
     }
     catalogInFlight.current = true;
     setCatalogBusy(true);
+    setCatalogError(null);
+    const rejectCatalog = (code: string): void => {
+      catalogRetryOffset.current = offset;
+      setCatalogError(code);
+    };
     try {
       const response = await callCommercial("catalog.item.list", { query, limit: 24, offset });
-      const parsed = CatalogItemListResultSchema.safeParse(response.result);
-      if (response.status !== "SUCCEEDED" || !parsed.success || parsed.data.outcome !== "FOUND") {
-        setError(response.result_code);
+      if (query !== catalogQuery.current) return;
+      if (response.status !== "SUCCEEDED") {
+        rejectCatalog(response.result_code);
         return;
       }
-      catalogQuery.current = query;
+      const parsed = CatalogItemListResultSchema.safeParse(response.result);
+      if (!parsed.success || parsed.data.outcome !== "FOUND") {
+        rejectCatalog(parsed.success ? parsed.data.outcome : "CATALOG_RESPONSE_INVALID");
+        return;
+      }
       const items = parsed.data.items;
       setCatalogItems(current => offset === 0 ? items : [...current, ...items]);
       setCatalogHasMore(parsed.data.has_more);
-    } catch (thrown) {
-      setError(thrown instanceof Error ? thrown.message : String(thrown));
+    } catch {
+      if (query === catalogQuery.current) rejectCatalog("CATALOG_UNAVAILABLE");
     } finally {
       catalogInFlight.current = false;
-      setCatalogBusy(false);
       if (catalogRefreshPending.current) {
         catalogRefreshPending.current = false;
         void listCatalogItems(catalogQuery.current, 0);
+      } else {
+        setCatalogBusy(false);
       }
     }
   }, [canReadCatalog]);
@@ -360,6 +375,7 @@ export function useCommercialSale({ canReadCatalog = false }: { canReadCatalog?:
     });
   }, [canReadCatalog, listCatalogItems]);
   const loadMoreCatalogItems = () => listCatalogItems(catalogQuery.current, catalogItems.length);
+  const retryCatalog = () => listCatalogItems(catalogQuery.current, catalogRetryOffset.current);
 
   const addCatalogItem = useCallback((item: CatalogItemListItem, quantity: string): void => {
     if (busyRef.current || pendingChange.current || sale) return;
@@ -916,7 +932,7 @@ export function useCommercialSale({ canReadCatalog = false }: { canReadCatalog?:
     openShift, findItem, addFoundItem, captureWeight, createSale, cancelSale, chargeCash,
     registerTransfer, refreshTransfer, confirmTransfer, collectFactusPay, verifyFactusPay, resumeFactusPay,
     closeShift, reset, unresolved, retryPending, loadTransfer, cancelTransfer,
-    catalogItems, catalogBusy, catalogHasMore, listCatalogItems, loadMoreCatalogItems, addCatalogItem, removeLine, updateLineQuantity,
+    catalogItems, catalogBusy, catalogError, retryCatalog, catalogHasMore, listCatalogItems, loadMoreCatalogItems, addCatalogItem, removeLine, updateLineQuantity,
     waitingCarts, waitingLabel, setWaitingLabel, listWaiting, holdCart, resumeCart, discardWaiting, customerId, selectCustomer,
   };
 }

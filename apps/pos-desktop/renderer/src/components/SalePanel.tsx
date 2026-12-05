@@ -288,13 +288,19 @@ export function SalePanel({ permissions }: { permissions?: ReadonlySet<string> }
         }}>
           <label>Buscar producto<input data-testid="catalog-search-input" maxLength={200} value={catalogQuery}
             onChange={event => setCatalogQuery(event.target.value)} placeholder="Nombre, código o barras" /></label>
-          <button data-testid="catalog-search-button" disabled={sale.catalogBusy}>Buscar</button>
+          <button data-testid="catalog-search-button">Buscar</button>
         </form>
         <label className="pos-tile-quantity">Cantidad para agregar
           <input inputMode="decimal" value={tileQuantity}
             onChange={event => setTileQuantity(event.target.value)} />
         </label>
-        <div className="pos-touch-grid" data-testid="touch-product-grid">
+        {sale.catalogError !== null && <div role="alert" className="pos-product-empty">
+          <p>No pudimos consultar el catálogo. Reintenta para verificar precios y existencias.</p>
+          <p>Detalle: {sale.catalogError}</p>
+          <button type="button" disabled={sale.catalogBusy} onClick={() => { void sale.retryCatalog(); }}>Reintentar catálogo</button>
+        </div>}
+        {sale.catalogBusy && <p role="status">Consultando catálogo…</p>}
+        <div className="pos-touch-grid" data-testid="touch-product-grid" aria-busy={sale.catalogBusy}>
           {sale.catalogItems.map(item => {
             const availability = presentCatalogAvailability(item);
             const blocked = item.availability_state === "OUT_OF_STOCK"
@@ -306,7 +312,7 @@ export function SalePanel({ permissions }: { permissions?: ReadonlySet<string> }
                 data-testid={`catalog-product-${item.presentation_id}`}
                 data-availability={availability.state}
                 key={item.presentation_id}
-                disabled={sale.busy || sale.unresolved || sale.sale !== null || blocked}
+                disabled={sale.busy || sale.unresolved || sale.sale !== null || sale.catalogError !== null || blocked}
                 onClick={() => sale.addCatalogItem(item, tileQuantity.trim())}
               >
                 <ProductAvatar item={item} />
@@ -322,11 +328,11 @@ export function SalePanel({ permissions }: { permissions?: ReadonlySet<string> }
               </button>
             );
           })}
-          {!sale.catalogBusy && sale.catalogItems.length === 0 && (
+          {!sale.catalogBusy && sale.catalogError === null && sale.catalogItems.length === 0 && (
             <p className="pos-product-empty" role="status">Sin productos vendibles. Busca por nombre, código o barras.</p>
           )}
         </div>
-        {sale.catalogHasMore && <button type="button" data-testid="catalog-load-more"
+        {sale.catalogHasMore && sale.catalogError === null && <button type="button" data-testid="catalog-load-more"
           disabled={sale.catalogBusy} onClick={() => { void sale.loadMoreCatalogItems(); }}>Cargar más productos</button>}
       </>}
       <div className="pos-barcode-lookup">
