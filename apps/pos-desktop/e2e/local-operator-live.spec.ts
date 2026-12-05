@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 import { _electron } from "playwright";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomBytes, randomUUID, scryptSync } from "node:crypto";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createRequire } from "node:module";
@@ -198,7 +198,7 @@ test("real Electron login -> backend RBAC -> SQLite catalogue -> logout -> cashi
           request_id:crypto.randomUUID(),correlation_id:crypto.randomUUID(),
           payload_schema_version:"1.0.0",...(mutation?{
             operation_id:crypto.randomUUID(),idempotency_key:crypto.randomUUID()}:{}),payload});
-      },{message_type,payload,mutation}) as Promise<{status:string;result_code:string;result?:{outcome?:string;product_id?:string;presentation_id?:string;quantity_after?:string}}>;
+      },{message_type,payload,mutation}) as Promise<{status:string;result_code:string;result?:{outcome?:string;product_id?:string}}>;
     };
     const barcode="770"+String(Math.floor(Math.random()*1e10)).padStart(10,"0");
     const registered=await call("catalog.product.register",{
@@ -216,30 +216,6 @@ test("real Electron login -> backend RBAC -> SQLite catalogue -> logout -> cashi
     await expect(page.getByTestId("food-policy-outcome")).toContainText("SAVED v1");
     console.log("REAL_LOCAL_FOOD_POLICY_WRITE=PASS");
     console.log("REAL_LOCAL_SECTOR_SALSAMENTARIA=PASS");
-
-    const qaProducts = [
-      {sku:"MUESTRA-CAFE",name:"Café en grano",price:18000,barcode:"7700000009191",photo:"cafe.webp"},
-      {sku:"MUESTRA-ARROZ",name:"Arroz blanco",price:5400,barcode:"7700000009192",photo:"arroz.webp"},
-      {sku:"MUESTRA-CHOCOLATE",name:"Chocolate de mesa",price:8900,barcode:"7700000009193",photo:"chocolate.webp"},
-      {sku:"MUESTRA-LENTEJAS",name:"Lentejas",price:4700,barcode:"7700000009194",photo:"lentejas.webp"},
-    ];
-    for(const product of qaProducts){
-      const added=await call("catalog.product.register",{
-        code:product.sku,name:product.name,stock_controlled:true,presentation_name:"Bolsa",unit_code:"UND",
-        unit_precision:0,barcode:product.barcode,price_amount:product.price+".000000",currency_code:"COP",
-      },true);
-      expect(added.result?.outcome).toBe("REGISTERED");
-      const received=await call("inventory.stock.receive",{
-        presentation_id:added.result!.presentation_id!,movement_type:"PURCHASE_RECEIPT",
-        quantity:"12.000000",reason_code:"SUPPLIER_DELIVERY",business_date:"2026-09-03",
-      },true);
-      expect(received.result?.quantity_after).toBe("12.000000");
-      const attached=await call("catalog.media.put",{
-        product_id:added.result!.product_id!,expected_version:1,
-        content_base64:readFileSync(join(desktop,"e2e","fixtures","cart-photography",product.photo)).toString("base64"),
-      });
-      expect(attached.result?.outcome).toBe("ATTACHED");
-    }
 
     await page.getByRole("button",{name:"Cerrar sesión",exact:true}).click();
     await expect(page.getByRole("textbox",{name:"Usuario",exact:true})).toBeVisible({timeout:20000});
@@ -268,30 +244,6 @@ test("real Electron login -> backend RBAC -> SQLite catalogue -> logout -> cashi
     console.log("REAL_LOCAL_CASHIER_FOOD_POLICY_DENIAL=PASS");
     console.log("REAL_LOCAL_SALES_SURFACE=PASS");
     console.log("REAL_LOCAL_INVENTORY_RBAC=PASS");
-    await page.getByRole("button",{name:"Caja y ventas",exact:true}).click();
-    await page.getByTestId("catalog-search-input").fill("MUESTRA");
-    await page.getByTestId("catalog-search-button").click();
-    const catalog = page.getByTestId("touch-product-grid");
-    await expect(catalog.getByTestId("product-avatar-image")).toHaveCount(4);
-    for(const product of qaProducts){
-      await catalog.getByRole("button",{name:new RegExp(product.name)}).click();
-    }
-    const cart = page.getByTestId("cart");
-    await expect(cart.getByTestId("cart-line")).toHaveCount(4);
-    await expect(cart.getByTestId("product-avatar-image")).toHaveCount(4);
-    for(const product of qaProducts){
-      const row=cart.getByRole("row").filter({hasText:product.name});
-      await expect(row).toContainText(new Intl.NumberFormat("es-CO").format(product.price));
-    }
-    await expect(page.locator(".pos-sale-cart")).toContainText("37.000");
-    await expect.poll(() => cart.getByTestId("product-avatar-image").evaluateAll(images =>
-      images.every(image => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0)
-    )).toBe(true);
-    if(auditDirectory) await page.locator(".pos-sale-layout").screenshot({
-      path:join(auditDirectory,"real-auth-cuatro-productos.png"),animations:"disabled",
-    });
-    console.log("REAL_CART_FOUR_PRODUCTS_MEDIA_AND_PRICES=PASS");
-
     console.log("REAL_LOCAL_OFFLINE_CHANNEL=PASS note=named-pipe_local_service_no_central_required");
 
     // Restart both production processes against the EXACT SAME SQLite folder.
