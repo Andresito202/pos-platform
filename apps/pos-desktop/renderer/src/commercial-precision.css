@@ -476,3 +476,37 @@ legend { padding: 0 6px; font-weight: 600; }
   .pos-cash-dialog-actions .pos-primary-action,
   .pos-cash-dialog-actions button { width: 100%; }
 }
+
+/* Checkout is one compact entry point; method controls stay in the dialog. */
+.pos-checkout-dock {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  padding-block: 8px;
+  background: var(--camacho-card);
+}
+.pos-screen .pos-checkout-dock > .pos-primary-action { width: 100%; }
+.pos-checkout-methods, .pos-checkout-factus-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pos-screen .pos-checkout-methods > button {
+  flex: 1 1 122px;
+  min-width: 0;
+  min-height: 42px;
+  max-width: 100%;
+}
+.pos-screen .pos-checkout-methods > [aria-pressed="true"] {
+  background: var(--camacho-brand-yellow);
+  color: var(--camacho-navy);
+  border-color: var(--camacho-navy);
+  font-weight: 700;
+}
+.pos-checkout-tender input { width: min(100%, 240px); }
+.pos-checkout-tender label { display: grid; gap: 4px; }
+.pos-checkout-extras > summary { cursor: pointer; color: var(--camacho-blue-text); }
+.pos-checkout-extras[open] > :not(summary) { margin-top: 8px; }
+.pos-cart-waiting { margin-top: 8px; }
+.pos-cash-dialog [hidden] { display: none !important; }
+.pos-checkout-factus .pos-result-pending { margin-top: 12px; overflow-wrap: anywhere; }

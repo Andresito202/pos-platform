@@ -104,8 +104,9 @@ async function createSale(): Promise<void> {
 }
 
 async function openCashDialog(): Promise<void> {
-  fireEvent.click(screen.getByTestId("charge-cash-button"));
+  if (!screen.queryByTestId("cash-payment-dialog")) fireEvent.click(screen.getByTestId("create-sale-button"));
   await screen.findByTestId("cash-payment-dialog");
+  fireEvent.click(screen.getByTestId("charge-cash-button"));
 }
 
 async function confirmCashPayment(): Promise<void> {
@@ -231,11 +232,12 @@ describe("SalePanel — vertical comercial", () => {
     install(BASE_OVERRIDES);
     render(<SalePanel />);
     await openShift(); await addProduct(); await createSale();
-    expect(screen.queryByTestId("cash-payment-dialog")).toBeNull();
+    expect(calls.get("payment.register.cash")).toBeUndefined();
     await openCashDialog();
-    expect(screen.getByRole("dialog", { name: "Cobro en efectivo" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Cobrar venta" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Añadir billete de $5.000" }));
     expect(screen.getByTestId("tendered-display").textContent).toBe("$5.000");
+    screen.getByText("Contador de billetes, monedas y calculadora").closest("details")!.open = true;
     fireEvent.click(screen.getByTestId("cash-tab-monedas"));
     expect(screen.getByTestId("cash-panel-monedas").hidden).toBe(false);
     expect(screen.getByTestId("tendered-display").textContent).toBe("$5.000");
@@ -272,6 +274,7 @@ describe("SalePanel — vertical comercial", () => {
     render(<SalePanel />);
     await openShift(); await addProduct(); await createSale();
     await openCashDialog();
+    screen.getByText("Contador de billetes, monedas y calculadora").closest("details")!.open = true;
     fireEvent.click(screen.getByTestId("cash-tab-calculadora"));
     fireEvent.click(screen.getByRole("button", { name: "4" }));
     fireEvent.click(screen.getByRole("button", { name: "00" }));
@@ -297,6 +300,65 @@ describe("SalePanel — vertical comercial", () => {
     expect(screen.getByTestId("payable-amount").getAttribute("data-amount")).toBe("3500.000000");
     expect(screen.getByTestId("payable-amount").textContent).toBe("$3.500");
     expect(chime).not.toHaveBeenCalled();
+  });
+
+  it("retoma la misma venta, sin cobrar al cerrar ni crear otra venta", async () => {
+    install(BASE_OVERRIDES);
+    render(<SalePanel />);
+    await openShift(); await addProduct();
+    expect(screen.getByTestId("create-sale-button").textContent).toBe("Cobrar");
+    await createSale();
+    fireEvent.click(screen.getByTestId("close-cash-payment-dialog"));
+    expect(screen.getByTestId("create-sale-button").textContent).toBe("Retomar cobro");
+    expect(screen.queryByTestId("cash-payment-dialog")).toBeNull();
+    expect(calls.get("payment.register.cash")).toBeUndefined();
+    await openCashDialog();
+    expect(calls.get("sale.create")).toHaveLength(1);
+    expect(screen.getByTestId("sale-id").textContent).toBe(SALE);
+  });
+
+  it("rehace solo la consulta idempotente del mismo cobro tras perder la respuesta", async () => {
+    install(BASE_OVERRIDES);
+    const cash = vi.spyOn(window.posService, "payment.register.cash")
+      .mockRejectedValueOnce(Error("Respuesta de cobro perdida"))
+      .mockResolvedValueOnce(cashResult("IDEMPOTENT", true));
+    render(<SalePanel />);
+    await openShift(); await addProduct(); await createSale();
+    fireEvent.click(screen.getByTestId("confirm-cash-payment-button"));
+    fireEvent.click(screen.getByTestId("confirm-cash-payment-button"));
+    await screen.findByTestId("retry-pending-operation");
+    expect(cash).toHaveBeenCalledTimes(1);
+    expect((screen.getByTestId("confirm-cash-payment-button") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("retry-pending-operation"));
+    await screen.findByTestId("sale-completed");
+    expect(cash).toHaveBeenCalledTimes(2);
+    expect(cash.mock.calls[0]?.[0]).toEqual(cash.mock.calls[1]?.[0]);
+    expect(chime).not.toHaveBeenCalled();
+  });
+
+  it("FACTUS Pay mantiene el cobro pendiente hasta verificar y conserva su referencia al reintentar", async () => {
+    install({
+      ...BASE_OVERRIDES,
+      "payment.factus_pay.collect": succeeded({outcome:"COLLECTED",payment_id:PAYMENT,
+        reference_code:"FACTUS-DEMO",qr:null,provider_status:"PENDING"}),
+      "payment.factus_pay.verify": cashResult("CONFIRMED", true),
+    });
+    const collection = vi.spyOn(window.posService, "payment.factus_pay.collect");
+    vi.spyOn(window.posService, "payment.get").mockRejectedValueOnce(Error("Respuesta perdida"))
+      .mockResolvedValueOnce(succeeded({outcome:"FOUND",payment_id:PAYMENT,sale_id:SALE,
+        method:"QR",status:"CREATED",version:1,expected_amount:"3500.000000"}));
+    render(<SalePanel />);
+    await openShift(); await addProduct(); await createSale();
+    expect(screen.queryByTestId("factus-pay-collect-button")).toBeNull();
+    fireEvent.click(screen.getByTestId("charge-factus-button"));
+    fireEvent.click(screen.getByTestId("factus-pay-collect-button"));
+    fireEvent.click(await screen.findByTestId("retry-pending-operation"));
+    await screen.findByTestId("factus-pay-pending");
+    expect(collection.mock.calls[0]?.[0]).toEqual(collection.mock.calls[1]?.[0]);
+    expect(screen.queryByTestId("factus-pay-sale-completed")).toBeNull();
+    expect(calls.has("payment.factus_pay.verify")).toBe(false);
+    fireEvent.click(screen.getByTestId("factus-pay-verify-button"));
+    await screen.findByTestId("factus-pay-sale-completed");
   });
 
   it("el cobro en efectivo usa el contrato y el importe emitido por el servicio", async () => {
@@ -549,6 +611,7 @@ describe("SalePanel · transferencia", () => {
     await openShift();
     await addProduct();
     await createSale();
+    fireEvent.click(screen.getByTestId("charge-transfer-button"));
   }
 
   async function registerTransfer(): Promise<void> {

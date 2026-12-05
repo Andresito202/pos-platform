@@ -2,7 +2,7 @@ import { CanonicalPermission } from "@pos-platform/contracts";
 import { ProductAvatar } from "./ProductAvatar.js";
 import { CashPaymentDialog } from "./CashPaymentDialog.js";
 import { useCustomerDirectory } from "../hooks/useCustomerDirectory.js";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { presentCatalogAvailability } from "../catalog-availability-display.js";
 import { formatCopMicros, formatScale6Display, parseCopMicros, remainingPayableScale6 } from "../money-display.js";
 import { toScale6 } from "../scale6.js";
@@ -19,6 +19,8 @@ import { useCommercialSale } from "../hooks/useCommercialSale.js";
  * El contador de billetes/monedas vive en `CashPaymentDialog`: Efectivo sólo
  * abre el diálogo; cerrarlo no registra pago.
  */
+
+type CheckoutMethod = "cash" | "transfer" | "factus";
 
 export function SalePanel({ permissions }: { permissions?: ReadonlySet<string> } = {}): React.JSX.Element {
   const canReadCatalog = permissions?.has(CanonicalPermission.CATALOG_PRODUCT_READ) === true;
@@ -40,7 +42,8 @@ export function SalePanel({ permissions }: { permissions?: ReadonlySet<string> }
   const [barcode, setBarcode] = useState("");
   const [quantity, setQuantity] = useState("1.000000");
   const [counted, setCounted] = useState("");
-  const [cashDialogOpen, setCashDialogOpen] = useState(false);
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [method, setMethod] = useState<CheckoutMethod>("cash");
   const [paymentAmount, setPaymentAmount] = useState("");
   const [transferAmount, setTransferAmount] = useState("");
   const [transferProvider, setTransferProvider] = useState("");
@@ -58,6 +61,8 @@ export function SalePanel({ permissions }: { permissions?: ReadonlySet<string> }
   const reportedTransferAmount = transferAmount.trim() ? toScale6(transferAmount) : remainingAmount;
   const exceedsTransferBalance = (parseCopMicros(reportedTransferAmount ?? "") ?? 0n) >
     (parseCopMicros(remainingAmount ?? "") ?? 0n);
+  const hasConfirmedCoverage = (parseCopMicros(confirmedCoverage ?? "") ?? 0n) > 0n;
+  const unsettledFactus = sale.factusPay?.status === "CREATED";
   const transferInputsLocked = sale.busy || sale.unresolved || completed || sale.transfer?.status === "CREATED";
   useEffect(() => {
     setTransferAmount("");
@@ -67,11 +72,142 @@ export function SalePanel({ permissions }: { permissions?: ReadonlySet<string> }
   useEffect(() => {
     if (confirmedCoverage !== null && remainingAmount !== null && !completed) setPaymentAmount(remainingAmount);
   }, [confirmedCoverage, remainingAmount, completed]);
-  useEffect(() => {
-    if (sale.payment !== null || completed) setCashDialogOpen(false);
-  }, [sale.payment, completed]);
+  const closeCheckout = useCallback(() => {
+    if (!sale.busy) setCheckoutOpen(false);
+  }, [sale.busy]);
+  const availableMethod = method === "cash" && !canRegisterCash ? "transfer" : method;
+  const showingCheckout = checkoutOpen && sale.sale !== null && !completed;
+  function startCheckout() {
+    if (sale.busy || sale.unresolved || completed) return;
+    if (!sale.sale) {
+      if (!canCreateSale || sale.lines.length === 0) return;
+      setMethod(canRegisterCash ? "cash" : "transfer");
+      void sale.createSale();
+    }
+    setCheckoutOpen(true);
+  }
   const previewSource = paymentAmount.trim() !== "" ? (toScale6(paymentAmount) ?? paymentAmount) : (remainingAmount ?? sale.sale?.payableAmount ?? "");
   const previewPayable = parseCopMicros(previewSource);
+
+  const transferStatus = <>
+      {!completed && sale.transfer !== null && (
+        <div className="pos-result-pending" data-testid="transfer-registered">
+          Transferencia registrada · pago{" "}
+          <span data-testid="transfer-payment-id">{sale.transfer.paymentId}</span>
+          {" · estado "}
+          <span data-testid="transfer-status">{sale.transfer.status}</span>
+          {" · reportado "}
+          <span data-testid="transfer-expected-amount">{sale.transfer.expectedAmount}</span>
+          {/* Registrada NO es cobrada: mientras nadie atestigüe, la venta sigue
+              sin completarse y no suena nada. */}
+          {sale.transfer.status === "CREATED" && <div data-testid="transfer-pending">Pago pendiente de aprobación manual</div>}
+          {sale.transfer.status === "CONFIRMED" && <div>Aprobación manual registrada</div>}
+          {canRefreshTransfer && !completed && (sale.transfer.status === "CREATED" || sale.transfer.status === "CONFIRMED") && (
+            <button type="button" onClick={() => { void sale.refreshTransfer(); }} disabled={sale.busy || sale.unresolved}>
+              Actualizar estado de la transferencia
+            </button>
+          )}
+          {canConfirmTransfer && <button
+            data-testid="confirm-transfer-button"
+            onClick={() => { void sale.confirmTransfer(); }}
+            disabled={sale.busy || sale.unresolved || sale.transfer.status !== "CREATED"}
+          >
+            Aprobar transferencia manualmente
+          </button>}
+        </div>
+      )}
+
+      {transferCompleted ? (
+        <div className="pos-result-success" data-testid="transfer-sale-completed">
+          Venta cobrada por transferencia · cobertura{" "}
+          <span data-testid="transfer-confirmed-coverage">
+            {sale.transferReceiptAmount ?? sale.transferConfirmation?.confirmed_coverage}
+          </span>
+        </div>
+      ) : !completed && (sale.transferConfirmation !== null || sale.transfer?.status === "CONFIRMED") ? (
+        <div className="pos-result-pending" data-testid="transfer-partial">Pago parcial aprobado manualmente · queda saldo pendiente</div>
+      ) : null}
+
+  </>;
+  const factusStatus = <>
+      {!completed && sale.factusPay !== null && (
+        <div className="pos-result-pending" data-testid="factus-pay-registered">
+          FACTUS Pay · pago{" "}
+          <span data-testid="factus-pay-payment-id">{sale.factusPay.paymentId}</span>
+          {" · ref "}
+          <span data-testid="factus-pay-reference">{sale.factusPay.referenceCode}</span>
+          {" · importe "}
+          <span data-testid="factus-pay-amount">{sale.factusPay.expectedAmount}</span>
+          {sale.factusPay.providerStatus !== null && (
+            <>
+              {" · proveedor "}
+              <span data-testid="factus-pay-provider-status">{sale.factusPay.providerStatus}</span>
+            </>
+          )}
+          <div data-testid="factus-pay-pending">Pendiente de verificación con el proveedor</div>
+          {sale.factusPay.qr !== null && (
+            <img
+              data-testid="factus-pay-qr"
+              src={sale.factusPay.qr}
+              alt="Código QR FACTUS Pay"
+              width={240}
+              height={240}
+            />
+          )}
+          <button
+            data-testid="factus-pay-verify-button"
+            onClick={() => { void sale.verifyFactusPay(); }}
+            disabled={sale.busy}
+          >
+            Verificar FACTUS Pay
+          </button>
+        </div>
+      )}
+
+      {sale.factusPayConfirmation !== null && (
+        sale.factusPayConfirmation.sale_completed ? (
+          <div className="pos-result-success" data-testid="factus-pay-sale-completed">
+            Venta cobrada por FACTUS Pay · cobertura{" "}
+            <span data-testid="factus-pay-confirmed-coverage">
+              {sale.factusPayConfirmation.confirmed_coverage}
+            </span>
+          </div>
+        ) : (
+          <div className="pos-result-pending" data-testid="factus-pay-partial">
+            FACTUS Pay {sale.factusPayConfirmation.outcome} · la venta aún no está cobrada
+          </div>
+        )
+      )}
+
+  </>;
+  const operationFeedback = <>
+      {sale.unresolved && <div role="alert">Hay una operación pendiente de respuesta.
+        <button type="button" data-testid="retry-pending-operation" disabled={sale.busy} onClick={() => { void sale.retryPending(); }}>Reintentar operación pendiente</button>
+      </div>}
+      {sale.error !== null && (
+        <div data-testid="sale-error">
+          {sale.error === "INSUFFICIENT_STOCK"
+            ? "No se pudo completar el cobro: el inventario ya no es elegible (p. ej. lote vencido). El pago no se registró."
+            : sale.error === "DUPLICATE_TRANSFER_REFERENCE"
+              ? "Esta referencia ya fue registrada para el canal indicado."
+              : sale.error === "OVERPAYMENT_NOT_ALLOWED"
+                ? "El pago supera el saldo vigente. Actualiza el estado antes de confirmar."
+                : sale.error === "TRANSFER_COVERAGE_UNAVAILABLE"
+                  ? "Falta comprobar el saldo vigente. Reintenta antes de reportar otro pago."
+                  : sale.error}
+          {sale.error === "INSUFFICIENT_STOCK" && sale.sale !== null && (
+            <button
+              type="button"
+              data-testid="cancel-blocked-sale-button"
+              disabled={sale.busy || sale.unresolved}
+              onClick={() => { void sale.cancelSale(); }}
+            >
+              Cancelar venta y liberar reserva
+            </button>
+          )}
+        </div>
+      )}
+  </>;
 
   return (
     <section data-testid="sale-panel">
@@ -369,6 +505,20 @@ export function SalePanel({ permissions }: { permissions?: ReadonlySet<string> }
               : "No disponible"}
         </strong>
       </div>
+       <div className="pos-checkout-dock">
+         {!completed && <button
+           type="button"
+           className="pos-checkout-action pos-primary-action"
+           data-testid="create-sale-button"
+           onClick={startCheckout}
+           disabled={sale.busy || sale.unresolved
+             || (sale.sale === null && (!canCreateSale || sale.lines.length === 0))}
+         >
+           {sale.busy && sale.sale === null && checkoutOpen ? "Validando venta…" : sale.sale === null ? "Cobrar" :
+             hasConfirmedCoverage ? "Cobrar saldo" : "Retomar cobro"}
+         </button>}
+       </div>
+
       {canReadCustomers && <details>
         <summary>Vincular cliente</summary>
         <label>Tipo de documento<input value={customerDocument} onChange={event => setCustomerDocument(event.target.value)} /></label>
@@ -381,7 +531,7 @@ export function SalePanel({ permissions }: { permissions?: ReadonlySet<string> }
         {sale.customerId && <button type="button" disabled={sale.busy || sale.unresolved || sale.sale !== null}
           onClick={() => sale.selectCustomer(null)}>Quitar cliente vinculado</button>}
       </details>}
-          {canCreateSale && <div className="pos-waiting-controls">
+          {canCreateSale && <details className="pos-checkout-extras pos-cart-waiting"><summary>Carritos en espera</summary><div className="pos-waiting-controls">
             <input aria-label="Referencia del cliente en espera" placeholder="Referencia de espera (opcional)" maxLength={80}
               value={sale.waitingLabel} onChange={e=>sale.setWaitingLabel(e.target.value)} disabled={sale.busy || sale.unresolved || sale.sale!==null}/>
             <button data-testid="hold-cart" onClick={()=>void sale.holdCart()}
@@ -396,18 +546,28 @@ export function SalePanel({ permissions }: { permissions?: ReadonlySet<string> }
                 disabled={sale.busy || sale.unresolved || sale.sale!==null}
                 onClick={()=>{if(window.confirm("¿Eliminar este carrito en espera? No se eliminarán ventas ni pagos.")) void sale.discardWaiting(cart);}}>Eliminar</button>
             </li>)}</ul>}
-          </div>}
-      <button
-        className="pos-checkout-action pos-primary-action"
-        data-testid="create-sale-button"
-        onClick={() => { void sale.createSale(); }}
-        disabled={!canCreateSale || sale.busy || sale.unresolved || sale.lines.length === 0 || sale.sale !== null}
-      >
-        Crear venta
-      </button>
-
-      {sale.sale !== null && (
-        <div className="pos-payment-card" data-testid="sale-created">
+          </div></details>}
+       {completed && sale.sale !== null && <div className="pos-payment-card-header pos-checkout-complete-totals">
+          <div className="pos-payment-stat"><span>Total</span><strong data-testid="payable-amount"
+            data-amount={sale.sale.payableAmount}>{formatScale6Display(sale.sale.payableAmount)}</strong></div>
+          <div className="pos-payment-stat"><span>Abonado</span><strong data-testid="payment-covered"
+            data-amount={confirmedCoverage ?? "0.000000"}>{formatScale6Display(confirmedCoverage ?? "0.000000")}</strong></div>
+          <div className="pos-payment-stat"><span>Pendiente</span><strong data-testid="payment-remaining"
+            data-amount={remainingAmount ?? undefined}>{formatScale6Display(remainingAmount)}</strong></div>
+          <p className="pos-payment-sale-id">Venta <span data-testid="sale-id">{sale.sale.saleId}</span></p>
+       </div>}
+       <CashPaymentDialog
+         open={showingCheckout}
+         busy={sale.busy}
+         canRegister={canRegisterCash && !sale.unresolved && sale.transfer?.status !== "CREATED" &&
+           !unsettledFactus}
+         payableAmountLabel={formatScale6Display(remainingAmount ?? sale.sale?.payableAmount ?? "0.000000")}
+         previewPayable={previewPayable}
+         onClose={closeCheckout}
+         onConfirm={(tendered) => {
+           void sale.chargeCash(tendered || undefined, paymentAmount || undefined);
+         }}
+         summary={sale.sale !== null && <div data-testid="sale-created">
           <div className="pos-payment-card-header">
             <div className="pos-payment-stat">
               <span>Total a pagar</span>
@@ -425,17 +585,28 @@ export function SalePanel({ permissions }: { permissions?: ReadonlySet<string> }
                 el recibo: el cliente vuelve con una duda y hay que recuperarla. */}
             <p className="pos-payment-sale-id">Venta <span data-testid="sale-id">{sale.sale.saleId}</span></p>
           </div>
-          <label>Importe de este pago en efectivo<input data-testid="payment-amount-input" aria-label="Importe de este pago en efectivo" value={paymentAmount} placeholder={remainingAmount ?? sale.sale.payableAmount} onChange={event => setPaymentAmount(event.target.value)} disabled={sale.busy || completed} inputMode="decimal" /></label>
-          <p className="pos-payment-note">Efectivo abre el contador de billetes y monedas. Cerrar ese diálogo no cobra; sólo Confirmar registra el pago.</p>
-          <div className="pos-payment-actions" role="group" aria-label="Métodos de cobro">
-            <button className="pos-primary-action" type="button"
-              data-testid="charge-cash-button"
-              onClick={() => { setCashDialogOpen(true); }}
-              disabled={sale.busy || completed || !canRegisterCash || (confirmedCoverage !== null && !paymentAmount.trim())}
-            >
-              Efectivo
-            </button>
-            {canReportTransfer && <fieldset className="pos-transfer-report" disabled={transferInputsLocked}>
+         </div>}
+         methods={<div className="pos-checkout-methods" role="group" aria-label="Métodos de cobro">
+           {canRegisterCash && <button type="button" data-testid="charge-cash-button"
+             aria-pressed={availableMethod === "cash"} disabled={sale.busy} onClick={() => setMethod("cash")}>Efectivo</button>}
+           {(canReportTransfer || canRefreshTransfer) && <button type="button" data-testid="charge-transfer-button"
+             aria-pressed={availableMethod === "transfer"} disabled={sale.busy} onClick={() => setMethod("transfer")}>Transferencia</button>}
+           {canRegisterCash && <button type="button" data-testid="charge-factus-button"
+             aria-pressed={availableMethod === "factus"} disabled={sale.busy} onClick={() => setMethod("factus")}>FACTUS Pay</button>}
+         </div>}
+         cashSettings={<>
+           {sale.transfer?.status === "CREATED" && <p role="status">Resuelve la transferencia pendiente antes de registrar efectivo.</p>}
+           {unsettledFactus &&
+             <p role="status">Comprueba el estado de FACTUS Pay antes de registrar efectivo.</p>}
+           <details className="pos-checkout-extras"><summary>Cobro parcial en efectivo</summary>
+             <label>Importe de este pago en efectivo<input data-testid="payment-amount-input" aria-label="Importe de este pago en efectivo" value={paymentAmount} placeholder={remainingAmount ?? sale.sale?.payableAmount} onChange={event => setPaymentAmount(event.target.value)} disabled={sale.busy || completed} inputMode="decimal" /></label>
+           </details>
+         </>}
+         alternative={!canRegisterCash && !canReportTransfer && !canRefreshTransfer ?
+           <p role="status">Este perfil puede preparar la venta, pero no tiene autorización para cobrar.</p> :
+           availableMethod === "cash" ? undefined : availableMethod === "transfer" ?
+           <section aria-label="Transferencia manual">
+            {canReportTransfer && <fieldset className="pos-transfer-report" disabled={transferInputsLocked || unsettledFactus}>
               <legend>Reporte manual de transferencia</legend>
               <label>Importe de la transferencia
                 <input value={transferAmount} placeholder={remainingAmount ?? ""}
@@ -462,42 +633,41 @@ export function SalePanel({ permissions }: { permissions?: ReadonlySet<string> }
                     reportedTransferAmount ?? undefined, transferProvider || null, transferReference.trim() || null,
                   );
                 }}
-                disabled={transferInputsLocked || exceedsTransferBalance || (parseCopMicros(reportedTransferAmount ?? "") ?? 0n) <= 0n ||
+                disabled={transferInputsLocked || unsettledFactus || exceedsTransferBalance || (parseCopMicros(reportedTransferAmount ?? "") ?? 0n) <= 0n ||
                   (transferReference.trim() !== "" && transferProvider === "")}
               >
                 Reportar transferencia
               </button>
             </fieldset>}
+             {transferStatus}
+           </section> :
+           <section className="pos-checkout-factus" aria-label="FACTUS Pay">
+             <p>Generar un QR no cierra la venta. Solo se registra el pago al verificarlo con el proveedor.</p>
+             {hasConfirmedCoverage && !sale.factusPay ?
+               <p role="status">FACTUS Pay inicia con el total de la venta. Para cobrar un saldo, usa otro medio disponible.</p> :
+               sale.transfer?.status === "CREATED" ?
+                 <p role="status">Resuelve primero la transferencia pendiente.</p> :
+                 <div className="pos-checkout-factus-actions">
             <button
               data-testid="factus-pay-collect-button"
+               className="pos-primary-action"
               onClick={() => { void sale.collectFactusPay(); }}
-              disabled={sale.busy || sale.factusPay !== null}
+              disabled={sale.busy || sale.unresolved || sale.factusPay !== null}
             >
               Generar QR FACTUS Pay
             </button>
             <button
               data-testid="factus-pay-resume-button"
               onClick={() => { void sale.resumeFactusPay(); }}
-              disabled={sale.busy || sale.factusPay !== null}
+              disabled={sale.busy || sale.unresolved || sale.factusPay !== null}
             >
               Recuperar FACTUS Pay
             </button>
-          </div>
-        </div>
-      )}
-
-      <CashPaymentDialog
-        open={cashDialogOpen && sale.sale !== null && !completed}
-        busy={sale.busy}
-        canRegister={canRegisterCash}
-        payableAmountLabel={formatScale6Display(sale.sale?.payableAmount ?? "0.000000")}
-        previewPayable={previewPayable}
-        onClose={() => { setCashDialogOpen(false); }}
-        onConfirm={(tendered) => {
-          // Rejected charges keep the dialog open so the cashier can adjust tender.
-          void sale.chargeCash(tendered || undefined, paymentAmount || undefined);
-        }}
-      />
+                 </div>}
+             {factusStatus}
+           </section>}
+         feedback={operationFeedback}
+       />
 
       </section>
       </div>
@@ -517,91 +687,13 @@ export function SalePanel({ permissions }: { permissions?: ReadonlySet<string> }
         )
       )}
 
-      {sale.transfer !== null && (
-        <div className="pos-result-pending" data-testid="transfer-registered">
-          Transferencia registrada · pago{" "}
-          <span data-testid="transfer-payment-id">{sale.transfer.paymentId}</span>
-          {" · estado "}
-          <span data-testid="transfer-status">{sale.transfer.status}</span>
-          {" · reportado "}
-          <span data-testid="transfer-expected-amount">{sale.transfer.expectedAmount}</span>
-          {/* Registrada NO es cobrada: mientras nadie atestigüe, la venta sigue
-              sin completarse y no suena nada. */}
-          {sale.transfer.status === "CREATED" && <div data-testid="transfer-pending">Pago pendiente de aprobación manual</div>}
-          {sale.transfer.status === "CONFIRMED" && <div>Aprobación manual registrada</div>}
-          {canRefreshTransfer && !completed && (sale.transfer.status === "CREATED" || sale.transfer.status === "CONFIRMED") && (
-            <button type="button" onClick={() => { void sale.refreshTransfer(); }} disabled={sale.busy || sale.unresolved}>
-              Actualizar estado de la transferencia
-            </button>
-          )}
-          {canConfirmTransfer && <button
-            data-testid="confirm-transfer-button"
-            onClick={() => { void sale.confirmTransfer(); }}
-            disabled={sale.busy || sale.unresolved || sale.transfer.status !== "CREATED"}
-          >
-            Aprobar transferencia manualmente
-          </button>}
-        </div>
+      {completed && transferStatus}
+      {completed && factusStatus}
+      {!showingCheckout && !completed && sale.transfer?.status === "CREATED" && (
+        <p role="status">Transferencia pendiente de aprobación. Retoma el cobro para consultar su estado.</p>
       )}
-
-      {transferCompleted ? (
-        <div className="pos-result-success" data-testid="transfer-sale-completed">
-          Venta cobrada por transferencia · cobertura{" "}
-          <span data-testid="transfer-confirmed-coverage">
-            {sale.transferReceiptAmount ?? sale.transferConfirmation?.confirmed_coverage}
-          </span>
-        </div>
-      ) : !completed && (sale.transferConfirmation !== null || sale.transfer?.status === "CONFIRMED") ? (
-        <div className="pos-result-pending" data-testid="transfer-partial">Pago parcial aprobado manualmente · queda saldo pendiente</div>
-      ) : null}
-
-      {sale.factusPay !== null && (
-        <div className="pos-result-pending" data-testid="factus-pay-registered">
-          FACTUS Pay · pago{" "}
-          <span data-testid="factus-pay-payment-id">{sale.factusPay.paymentId}</span>
-          {" · ref "}
-          <span data-testid="factus-pay-reference">{sale.factusPay.referenceCode}</span>
-          {" · importe "}
-          <span data-testid="factus-pay-amount">{sale.factusPay.expectedAmount}</span>
-          {sale.factusPay.providerStatus !== null && (
-            <>
-              {" · proveedor "}
-              <span data-testid="factus-pay-provider-status">{sale.factusPay.providerStatus}</span>
-            </>
-          )}
-          <div data-testid="factus-pay-pending">Pendiente de verificación con el proveedor</div>
-          {sale.factusPay.qr !== null && (
-            <img
-              data-testid="factus-pay-qr"
-              src={sale.factusPay.qr}
-              alt="Código QR FACTUS Pay"
-              width={240}
-              height={240}
-            />
-          )}
-          <button
-            data-testid="factus-pay-verify-button"
-            onClick={() => { void sale.verifyFactusPay(); }}
-            disabled={sale.busy}
-          >
-            Verificar FACTUS Pay
-          </button>
-        </div>
-      )}
-
-      {sale.factusPayConfirmation !== null && (
-        sale.factusPayConfirmation.sale_completed ? (
-          <div className="pos-result-success" data-testid="factus-pay-sale-completed">
-            Venta cobrada por FACTUS Pay · cobertura{" "}
-            <span data-testid="factus-pay-confirmed-coverage">
-              {sale.factusPayConfirmation.confirmed_coverage}
-            </span>
-          </div>
-        ) : (
-          <div className="pos-result-pending" data-testid="factus-pay-partial">
-            FACTUS Pay {sale.factusPayConfirmation.outcome} · la venta aún no está cobrada
-          </div>
-        )
+      {!showingCheckout && !completed && sale.factusPay !== null && (
+        <p role="status">FACTUS Pay pendiente de verificación. Retoma el cobro para consultar su estado.</p>
       )}
 
       {sale.closedShift !== null && (
@@ -622,33 +714,8 @@ export function SalePanel({ permissions }: { permissions?: ReadonlySet<string> }
       )}
       </div>
 
-      {sale.unresolved && <div role="alert">Hay una operación pendiente de respuesta.
-        <button type="button" data-testid="retry-pending-operation" disabled={sale.busy} onClick={() => { void sale.retryPending(); }}>Reintentar operación pendiente</button>
-      </div>}
-      {sale.error !== null && (
-        <div data-testid="sale-error">
-          {sale.error === "INSUFFICIENT_STOCK"
-            ? "No se pudo completar el cobro: el inventario ya no es elegible (p. ej. lote vencido). El pago no se registró."
-            : sale.error === "DUPLICATE_TRANSFER_REFERENCE"
-              ? "Esta referencia ya fue registrada para el canal indicado."
-              : sale.error === "OVERPAYMENT_NOT_ALLOWED"
-                ? "El pago supera el saldo vigente. Actualiza el estado antes de confirmar."
-                : sale.error === "TRANSFER_COVERAGE_UNAVAILABLE"
-                  ? "Falta comprobar el saldo vigente. Reintenta antes de reportar otro pago."
-                  : sale.error}
-          {sale.error === "INSUFFICIENT_STOCK" && sale.sale !== null && (
-            <button
-              type="button"
-              data-testid="cancel-blocked-sale-button"
-              disabled={sale.busy || sale.unresolved}
-              onClick={() => { void sale.cancelSale(); }}
-            >
-              Cancelar venta y liberar reserva
-            </button>
-          )}
-        </div>
-      )}
-      <button data-testid="reset-button" onClick={() => { if (!sale.reset()) return; setCashDialogOpen(false); setPaymentAmount(""); }} disabled={sale.busy}>
+      {!showingCheckout && operationFeedback}
+      <button data-testid="reset-button" onClick={() => { if (!sale.reset()) return; setCheckoutOpen(false); setPaymentAmount(""); setMethod("cash"); }} disabled={sale.busy}>
         Nueva venta
       </button>
     </section>
